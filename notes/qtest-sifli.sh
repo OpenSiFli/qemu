@@ -2180,15 +2180,22 @@ out=$(printf '%s\n' \
     'writel 0x500ca000 0x2' \
     'clock_step 100000000' 'readl 0x500c002c' \
     'clock_step 100000000' 'readl 0x500c002c' \
+    'writel 0x40090114 0x000000c8' \
+    'readl 0x40090118' \
   | qtest_run "$QTEST_TIMEOUT" sf32lb57x -display none -serial none \
         -accel qtest)
 vals=$(echo "$out" | grep '^OK 0x')
 rc=$(( $(rd 2) - $(rd 1) ))
 lxt=$(( $(rd 4) - $(rd 3) ))
-vals=$(printf 'OK 0x%x\nOK 0x%x\n' "$rc" "$lxt")
+rccal=$(rd 5)
+vals=$(printf 'OK 0x%x\nOK 0x%x\nOK 0x%x\n' "$rc" "$lxt" "$rccal")
 i=0
 check_near 1000 2 "reset: RC 10 kHz, 1000 ticks per 100 ms"
 check_near 3277 3 "SEL_RTC set: 3277 ticks per 100 ms"
+# RCCAL_LENGTH 200 at the 10 kHz RC: 48000000 / 10000 * 200 = 960000, which
+# the firmware turns back into HAL_LPTIM_GetFreq() = 10 kHz. A fixed 10000
+# made the LP clock look 96x faster than GTIMR and froze rt_tick.
+check 0x800ea600 "RCCAL result matches GTIMR RC 10 kHz for length 200"
 
 echo
 echo "[57-3] EPIC: 57x decode, layers and register layout"

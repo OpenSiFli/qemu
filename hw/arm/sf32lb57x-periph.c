@@ -466,22 +466,37 @@ static const SifliRegDef sf32lb57x_efusec_regs[] = {
  *
  * Startup calibrates the RC oscillator before the console is up: it starts a
  * measurement through RCCAL_CTRL and spins on RCCAL_RESULT.RCCAL_DONE, so
- * without this the firmware never reaches main(). The result counts LP clock
- * cycles per 48 MHz count, and the low-power clock here is the ~10 kHz RC.
+ * without this the firmware never reaches main(). The result is the number of
+ * 48 MHz cycles counted over the RCCAL_LENGTH (bits 0..15 of RCCAL_CTRL) LP
+ * clock cycles. The firmware turns it into the LP clock frequency as
+ *
+ *     freq = 48000000 / RCCAL_RESULT * RCCAL_LENGTH
+ *
+ * and feeds that to HAL_LPTIM_GetFreq(), which pm_latch_tick() divides the
+ * GTIMR delta by. With the RC at the 10 kHz this machine models, the result
+ * must be 4800 * RCCAL_LENGTH: the old fixed 10000 made the firmware believe
+ * the LP clock was 96x faster than GTIMR, so every SysTick added less than
+ * 1/96 of a tick and rt_tick stood still after the first frame.
  */
 #define BT_MAC_RCCAL_CTRL       0x114
 #define BT_MAC_RCCAL_RESULT     0x118
 #define BT_MAC_RCCAL_DONE       BIT(31)
-#define BT_MAC_RCCAL_RC10K      10000
-
+#define BT_MAC_RCCAL_LEN_MSK    0xffffu
 static void sf32lb57x_bt_mac_read(SifliRegBankState *s, uint32_t off,
                                   uint32_t *value)
 {
     if (off == BT_MAC_RCCAL_RESULT) {
-        *value = BT_MAC_RCCAL_DONE | BT_MAC_RCCAL_RC10K;
+        uint32_t lp_cycle = sifli_regbank_reg(s, BT_MAC_RCCAL_CTRL) &
+                            BT_MAC_RCCAL_LEN_MSK;
+
+        if (!lp_cycle) {
+            lp_cycle = 200;
+        }
+        *value = BT_MAC_RCCAL_DONE |
+                 (uint32_t)(48000000ULL / HPSYS_AON_GTIMR_RC10K_HZ *
+                            lp_cycle);
     }
 }
-
 static const SifliRegDef sf32lb57x_bt_mac_regs[] = {
     { .off = BT_MAC_RCCAL_CTRL },
     { .off = BT_MAC_RCCAL_RESULT },

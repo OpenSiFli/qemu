@@ -2056,7 +2056,10 @@ never touch; missing any one of them prevents boot:
 - **BT_MAC RC calibration** (`0x40090000`).
   `HAL_RC_CAL_update_reference_cycle_on_48M_ex()` writes `RCCAL_CTRL` and then
   waits forever for `RCCAL_RESULT.RCCAL_DONE`. The model reads `RCCAL_RESULT` as
-  `DONE | 10000` (LP cycles per 48M counts at about 10 kHz RC).
+  `DONE | 48000000 / 10000 * RCCAL_LENGTH` (960000 at the 200-cycle default):
+  the firmware computes `freq = 48000000 / result * length`, so this makes
+  `HAL_LPTIM_GetFreq()` agree with the 10 kHz RC GTIMR model. A fixed 10000 made
+  the LP clock look 96x faster than GTIMR and `pm_latch_tick()` froze `rt_tick`.
 - **EFUSEC** (`0x5000c000`). `bsp_psram_init_info()` reads PKGID (bit 228 of bank
   0) to select the PSRAM package; a read timeout makes `bsp_psramc_init()`
   assert. The model provides `CR/TCR/SR` and the data registers, with `SR.DONE`
@@ -2806,7 +2809,8 @@ EOF/DPIL bit order of `DPI_EN`.
   boot:
   1. **BT_MAC (0x4009_0000).** `HAL_RC_CAL_update_reference_cycle_on_48M_ex()`
      writes `RCCAL_CTRL` and waits for `RCCAL_RESULT.RCCAL_DONE`; the model
-     reads `DONE | 10000`.
+     reads `DONE | 4800 * RCCAL_LENGTH` (960000 at the 200-cycle default) so the
+     LP-clock frequency the firmware derives matches GTIMR's 10 kHz RC.
   2. **EFUSEC (0x5000_c000).** `bsp_psram_init_info()` reads `PKGID` (bank 0,
      bit 228); the model provides `CR/TCR/SR`, `PGM_DATA0-7`,
      `BANK0_DATA0-7`, with `SR.DONE` always set and all data 0 = package type 0.
