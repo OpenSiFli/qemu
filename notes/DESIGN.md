@@ -2260,7 +2260,7 @@ E=<path-to-ezip-tool>
 
 - serial shows `Trans-anim finish`, with no `Assertion failed` / `acpu assert` /
   `fatal error`;
-- screendump 390×450 (527415 bytes), non-black pixel count in the same order as
+- screendump 390×450 (526515 bytes), non-black pixel count in the same order as
   the 52x reference, and sample-point colours matching the same series'
   reference ([19] uses one 390×450 sample set for 52x/57x/58x; 58x's screenshot
   is pixel-identical to the single-core build);

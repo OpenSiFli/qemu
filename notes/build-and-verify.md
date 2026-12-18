@@ -536,8 +536,8 @@ number of `show lcd ...` lines (the nth line means
 `multiple = (n - 1) % 3 + 1`; `main()`'s `while(1)` wraps around). When one
 appears, break, and read the 351000 bytes of `buffer0` — **the CPU must be
 stopped while reading memory**. To capture the LCD image too, send
-`screendump /tmp/scale.ppm` (through the monitor socket); **at 390 pixels wide
-the PPM stride is 1172, not 1170**.
+`screendump /tmp/scale.ppm` (through the monitor socket); PPM rows are packed,
+so at 390 pixels wide the stride is 1170 bytes.
 
 Expected (**non-black** bounding box; coordinates are absolute positions inside
 `buffer0`):
@@ -660,9 +660,9 @@ The screen changes the whole frame and cycles through seven frames
 | 2–6 | solid red → green → blue → white → black |
 
 With no window, use `screendump` for evidence (the last two rows of ③'s
-diagnostic table correspond to GTIMR and the tick clock). **Note that the PPM
-stride is not `width × 3`**: at 390 pixels it is 1172 — see §5; decoding it as
-1170 is misaligned from the second row on.
+diagnostic table correspond to GTIMR and the tick clock). PPM rows are packed
+(`width × 3`); older builds wrote pixman's 4-byte-aligned stride (1172 instead
+of 1170 at 390 pixels), which standard PPM decoders read as diagonal skew.
 
 Capture one full cycle: one shot every 1.5 seconds, 16 in a row, exactly covering
 7 frames × 3 seconds = 21 seconds. **The criterion is the order** (0→6 then back
@@ -905,8 +905,8 @@ B=~/code/sifli-sdk/example/multimedia/lvgl/watch/project/build_sf32lb52-lcd_n16r
   -kernel $B/output/main.app.bin
 ```
 
-Criteria: serial shows `Trans-anim finish`; screendump 390×450, line stride 1172
-(4-byte aligned), measured 527415 bytes and 64866 non-black pixels. The manual
+Criteria: serial shows `Trans-anim finish`; screendump 390×450, packed rows
+(stride 1170), measured 526515 bytes and 64866 non-black pixels. The manual
 52x run below measured 64867; the difference of one pixel comes from the
 capture timing at the end of the transition, **so do not treat the non-black
 pixel count as a hard criterion**.
@@ -961,8 +961,7 @@ B=~/code/sifli-sdk/example/multimedia/lvgl/watch/project/build_sf32lb52-lchspi-u
 ```
 
 Wait for `Trans-anim finish` on serial, then send `screendump /tmp/watch.ppm` to
-the monitor socket. Each PPM row is 4-byte aligned (390 pixels = 1170 bytes,
-stride 1172); reading it as 3 bytes per pixel is misaligned.
+the monitor socket. Each PPM row is packed: 390 pixels = 1170 bytes.
 
 Criteria and result: the main menu appears (clock, mail, weather and alarm icons
 plus large Chinese text), serial has no assert/panic, and the freetype fonts and
@@ -982,7 +981,7 @@ to n16r8's 3–6 seconds.
 
 #### State (2026-12-07): all four series reach `Trans-anim finish`
 
-**52x.** Passes. Screendump 390×450 (527415 bytes), non-black pixels between 64k
+**52x.** Passes. Screendump 390×450 (526515 bytes), non-black pixels between 64k
 and 66k, varying with capture timing.
 
 **56x.** Two root causes, both model gaps:
@@ -1479,13 +1478,12 @@ HardFault within seconds. Whenever an item needs no guest instructions (reading
 registers, writing the framebuffer, taking screenshots), add `-S` to freeze the
 CPU. Items 6 and 8 use it for this reason.
 
-**The PPM from `screendump` does not have stride `width × 3`.** `ppm_save()`
-(`ui/ui-qmp-cmds.c:321`) writes each row with
-`pixman_image_get_stride(linebuf)`, and that `linebuf` is 24bpp, so pixman aligns
-the stride to 4 bytes — 1170 becomes 1172 at 390 pixels. **The header still says
-390 pixels wide**, so strictly the file does not match the standard, and decoding
-it as `width × 3` is misaligned from the second row on. Try both strides when
-decoding and trust the file's actual length.
+**The PPM from `screendump` has packed rows (`width × 3`).** `ppm_save()`
+(`ui/ui-qmp-cmds.c`) used to write each row with
+`pixman_image_get_stride(linebuf)`, which pixman aligns to 4 bytes — 1172
+instead of 1170 at 390 pixels. The header still said 390 pixels wide, so
+standard PPM decoders skewed every row. It now writes `width * 3` bytes per
+row; `verify-sifli.sh` rejects padded layouts so the regression fails there.
 
 **Confirm the interface filter logic**:
 ```bash

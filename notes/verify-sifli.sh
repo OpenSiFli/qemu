@@ -797,19 +797,13 @@ while len(tok) < 3:
 i += 1
 w, h = tok[0], tok[1]
 
-# The pitch is not w*3. ppm_save() (ui/ui-qmp-cmds.c:321) writes
-# pixman_image_get_stride(linebuf) per row, and that linebuf is 24bpp, so
-# pixman aligns the pitch to 4 bytes -- 1170 becomes 1172 at 390 pixels. The
-# header still says 390 pixels wide, so the PPM is strictly inconsistent and
-# parsing as w*3 would misalign every row. Try both and trust the actual file
-# length, so an upstream switch to packed layout would not break this either.
-tight, aligned = w * 3, (w * 3 + 3) & ~3
-if len(raw) - i == tight * h:
-    pitch = tight
-elif len(raw) - i == aligned * h:
-    pitch = aligned
-else:
-    print('data length %d is neither %d nor %d' % (len(raw) - i, tight * h, aligned * h))
+# P6 rows are packed: width * 3 bytes per row, no padding. ppm_save() used
+# to write pixman's 4-byte-aligned stride instead (1172 instead of 1170 at
+# 390 pixels), making the file disagree with its header. Require the packed
+# layout so that regression fails here.
+pitch = w * 3
+if len(raw) - i != pitch * h:
+    print('data length %d is not %d (%dx%d packed)' % (len(raw) - i, pitch * h, w, h))
     sys.exit(0)
 
 def px(x, y):
@@ -950,13 +944,10 @@ while len(tok) < 3:
 i += 1
 w, h = tok[0], tok[1]
 
-tight, aligned = w * 3, (w * 3 + 3) & ~3
-if len(raw) - i == tight * h:
-    pitch = tight
-elif len(raw) - i == aligned * h:
-    pitch = aligned
-else:
-    print('data length %d is neither %d nor %d' % (len(raw) - i, tight * h, aligned * h))
+# P6 rows are packed (width * 3); see [8].
+pitch = w * 3
+if len(raw) - i != pitch * h:
+    print('data length %d is not %d (%dx%d packed)' % (len(raw) - i, pitch * h, w, h))
     sys.exit(0)
 
 def px(x, y):
@@ -1600,14 +1591,9 @@ while len(tok) < 3:
 i += 1
 w, h = tok[0], tok[1]
 
-# The pitch is pixman's 4-byte alignment; try both as in [8] and trust the file
-# length.
-tight, aligned = w * 3, (w * 3 + 3) & ~3
-if len(raw) - i == tight * h:
-    pitch = tight
-elif len(raw) - i == aligned * h:
-    pitch = aligned
-else:
+# P6 rows are packed (width * 3); see [8].
+pitch = w * 3
+if len(raw) - i != pitch * h:
     print('PPM data length does not match')
     sys.exit()
 
@@ -2055,8 +2041,8 @@ echo
 #   scons --board=sf32lb58-lcd_n16r32n1_dsi_hcpu -j8
 
 # ppm_expect <ppm> <w> <h> <x,y,r,g,b,label>...
-# Prints pass, or the first mismatch. The pitch is pixman's 4-byte alignment,
-# as in [8]/[12]. PPM_MIN_NONBLACK sets the minimum non-black pixel count
+# Prints pass, or the first mismatch. Rows are packed (width * 3), as in
+# [8]/[12]. PPM_MIN_NONBLACK sets the minimum non-black pixel count
 # (only visible pixels != (0,0,0) are counted).
 ppm_expect() {
     python3 - "$@" <<'PY'
@@ -2092,12 +2078,9 @@ while len(tok) < 3:
 i += 1
 w, h = tok[0], tok[1]
 
-tight, aligned = w * 3, (w * 3 + 3) & ~3
-if len(raw) - i == tight * h:
-    pitch = tight
-elif len(raw) - i == aligned * h:
-    pitch = aligned
-else:
+# P6 rows are packed (width * 3); see [8].
+pitch = w * 3
+if len(raw) - i != pitch * h:
     print('PPM data length does not match')
     sys.exit()
 
