@@ -1517,7 +1517,7 @@ from whether libraries are bundled:
 |---|---|---|
 | Linux | **glibc ≥ 2.34**<br>(Ubuntu 21.10+ / Debian 12+ / RHEL 9+)<br>also needs `libglib2.0-0`, `libpixman-1-0`, `libpng16-16`, `zlib1g`, `libsdl2-2.0-0` | the highest `GLIBC_x.y` symbol the artifact references (not the build host's version) |
 | macOS | **macOS ≥ 11**, **arm64 only** | `MACOSX_DEPLOYMENT_TARGET=11.0`; architecture follows the runner |
-| Windows | Windows 10+, x86_64 | MSYS2 mingw64's own minimum |
+| Windows | Windows 10+, x86_64 | MSYS2 mingw64's own minimum; the bundle carries SDL2.dll and SDL3.dll |
 
 **The Linux minimum must be read from the artifact, not substituted with the
 build host's glibc.**
@@ -1604,9 +1604,19 @@ What must be verified is the **references**, not the **behaviour**:
 | Platform | Check | Where |
 |---|---|---|
 | macOS | whether `otool -L` lists any non-system library path | `build-dist.sh` |
-| Windows | whether every DLL resolved from `/mingw64` sits next to the exe | `build-dist.sh` |
+| Windows | whether every DLL resolved from `/mingw64` sits next to the exe, plus `SDL3.dll` when the bundled `SDL2.dll` is `sdl2-compat` | `build-dist.sh` |
 
 Either failing exits 1.
+**Runtime-loaded DLLs defeat that check.** MSYS2's SDL2 package is now
+`sdl2-compat`: `SDL2.dll` keeps the SDL2 API but `LoadLibrary()`s `SDL3.dll`
+from `SDL_Init()`, so `SDL3.dll` is not in any import table and `ldd` never
+lists it. The build runner's `/mingw64/bin` hides the omission, while a stock
+Windows machine reports `Failed loading SDL3 library`. `build-dist.sh` copies
+`SDL3.dll` when the bundled `SDL2.dll` asks for it and asserts it is present.
+As a catch-all guard, CI also runs the Windows exe outside MSYS2 with `PATH`
+reduced to the system directories and requires `--version` to finish within
+15 seconds; a DLL found nowhere makes the process hang on a Windows error
+dialog, which an exit-code-only or runner-side smoke test would not notice.
 
 ### 6.5 What CI runs
 
@@ -1616,7 +1626,7 @@ CI is a build gate, not the acceptance run. Per platform:
 |---|---|---|
 | linux-x86_64 | `build-dist.sh`, smoke, `verify-sifli.sh` with `SIFLI_VERIFY_SCOPE=no-firmware` against `dist/bin` | the build, that the machines are registered, and items 1–8c incl. qtest and the DCO range |
 | macos-arm64 | `build-dist.sh`, smoke | the build, the `sifli-qemu-` version string, and that the machines are registered |
-| windows-x86_64 | `build-dist.sh`, smoke | the build, the `sifli-qemu-` version string, and that the machines are registered |
+| windows-x86_64 | `build-dist.sh`, smoke, standalone smoke | the build, the `sifli-qemu-` version string, that the machines are registered, and that the bundle starts with no MSYS2 on `PATH` (a missing runtime DLL hangs `--version` until it times out) |
 
 The smoke test asserts the exact `--version` banner (`VERSION` plus
 `SIFLI_VERSION`) and runs `-M help` against all four machines: it shows the

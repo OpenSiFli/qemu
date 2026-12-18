@@ -86,7 +86,9 @@ jobs:
           #
           # SDL2 is the display backend, the only package here that is not a
           # build tool, and the only one whose DLL build-dist.sh goes looking
-          # for in /mingw64 when it copies the runtime closure.
+          # for in /mingw64 when it copies the runtime closure. MSYS2's SDL2
+          # package is sdl2-compat, which LoadLibrary()s SDL3.dll at runtime;
+          # sdl3 is listed so that DLL is present for build-dist.sh to bundle.
           #
           # Comments cannot be written inside the scalar below: `install` is a
           # folded block scalar, so a '#' line in it is content rather than a
@@ -104,6 +106,7 @@ jobs:
             mingw-w64-x86_64-pkgconf
             mingw-w64-x86_64-python
             mingw-w64-x86_64-SDL2
+            mingw-w64-x86_64-sdl3
 
       - name: Build (Linux, macOS)
         if: matrix.os != 'windows'
@@ -147,6 +150,35 @@ jobs:
           for m in sf32lb52x sf32lb56x sf32lb57x sf32lb58x; do
             ./dist/bin/qemu-system-arm.exe -M help | grep -q "^$m"
           done
+      # The MSYS2 smoke test above runs with /mingw64/bin on PATH, so a DLL
+      # that escaped the bundle is still found on the runner. Run the exe
+      # outside MSYS2 with PATH reduced to the system directories: anything it
+      # needs must now come from dist/bin. A missing DLL makes the process
+      # hang on an error dialog (sdl2-compat's SDL3.dll did), so treat a
+      # timeout as failure rather than only checking the exit code.
+      - name: Smoke test without MSYS2 (Windows)
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $psi = [System.Diagnostics.ProcessStartInfo]::new()
+          $psi.FileName = (Resolve-Path "dist\bin\qemu-system-arm.exe").Path
+          $psi.Arguments = "--version"
+          $psi.UseShellExecute = $false
+          $psi.RedirectStandardError = $true
+          $psi.RedirectStandardOutput = $true
+          $p = [System.Diagnostics.Process]::Start($psi)
+          if (-not $p.WaitForExit(15000)) {
+            $p.Kill()
+            throw "qemu --version did not finish; the bundle is missing a DLL"
+          }
+          $stdout = $p.StandardOutput.ReadToEnd()
+          $stderr = $p.StandardError.ReadToEnd()
+          if ($p.ExitCode -ne 0 -or $stdout -notmatch 'sifli-qemu-') {
+            Write-Host $stdout
+            Write-Host $stderr
+            throw "qemu --version failed without MSYS2 on PATH (exit code $($p.ExitCode))"
+          }
 
       # Everything above tests the build; the smoke test only shows the machine
       # is registered. notes/verify-sifli.sh's no-firmware scope runs the model

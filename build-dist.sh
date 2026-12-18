@@ -28,7 +28,7 @@
 #                       libsdl2-dev
 #   macOS:         brew install pkg-config ninja meson sdl2
 #                  (libraries are built from source -- see build-static-deps.sh)
-#   MSYS2:         pacman -S mingw-w64-x86_64-{gcc,ninja,meson,pkgconf,glib2,pixman,SDL2,python}
+#   MSYS2:         pacman -S mingw-w64-x86_64-{gcc,ninja,meson,pkgconf,glib2,pixman,SDL2,sdl3,python}
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -256,10 +256,25 @@ windows)
                      | grep -i '^/mingw64' | sort -u)
     done
 
+    # MSYS2's SDL2 package is sdl2-compat now: SDL2.dll implements the SDL2 API
+    # on top of SDL3 and LoadLibrary()s SDL3.dll when SDL_Init() runs. That is
+    # not an import-table dependency, so ldd cannot see it and the loop above
+    # never copies it. On the build machine /mingw64/bin is on PATH, so the
+    # smoke test finds SDL3.dll there and passes; on a stock Windows machine
+    # the bundled SDL2.dll fails with "Failed loading SDL3 library".
+    if [ -f "${DIST_DIR}/bin/SDL2.dll" ] \
+       && grep -aq 'SDL3\.dll' "${DIST_DIR}/bin/SDL2.dll"; then
+        if [ ! -f /mingw64/bin/SDL3.dll ]; then
+            echo "ERROR: bundled SDL2.dll is sdl2-compat, but /mingw64/bin/SDL3.dll is missing" >&2
+            exit 1
+        fi
+        cp -L /mingw64/bin/SDL3.dll "${DIST_DIR}/bin/"
+    fi
     # Same reasoning as the Linux branch: MSYS2 is on the runner's PATH, so a
     # binary started here finds its DLLs whether or not they were copied.
     # What says the bundle is self-contained is that every DLL it names from
-    # /mingw64 is sitting next to it.
+    # /mingw64 is sitting next to it, including the SDL3.dll that sdl2-compat
+    # loads at runtime (checked explicitly below).
     missing=""
     for bin in "${BINARIES[@]}"; do
         while read -r name path; do
@@ -269,6 +284,13 @@ windows)
             esac
         done < <(ldd "${bin}" 2>/dev/null | awk '/=>/ {print $1, $3}')
     done
+    # ldd cannot see SDL3.dll either (see above), so assert that runtime
+    # dependency explicitly.
+    if [ -f "${DIST_DIR}/bin/SDL2.dll" ] \
+       && grep -aq 'SDL3\.dll' "${DIST_DIR}/bin/SDL2.dll" \
+       && [ ! -e "${DIST_DIR}/bin/SDL3.dll" ]; then
+        missing="${missing} SDL3.dll"
+    fi
     if [ -n "${missing}" ]; then
         echo "ERROR: bundle is missing DLLs:${missing}" >&2
         exit 1
