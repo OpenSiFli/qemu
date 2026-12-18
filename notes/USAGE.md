@@ -76,7 +76,7 @@ $QEMU -M sf32lb58x -serial stdio -display sdl \
 | `flash-size` | 32 MiB | 16 MiB | 7 MiB | 16 MiB |
 | `exec-base` | — | — | — | `0x60000000` |
 | `psram-size` | 16 MiB | 8 MiB | 8 MiB | 16 MiB |
-| `psram2-size` | — | — | 4 MiB | 16 MiB |
+| `psram2-size` | — | 4 MiB | 4 MiB | 16 MiB |
 | `mpi1-psram` | on | — | — | — |
 | `ezip-tool` | no default | no default | no default | no default |
 
@@ -100,15 +100,20 @@ boot flash itself; combining it with a `flash-base` outside MPI1 fails at boot.
 A flash CBUS range pushing into the MPI1 window, or its SBUS alias landing in the
 PSRAM view, is also rejected before boot.
 
-56x's PSRAM is fixed in MPI1 and flash is in MPI3 (`0x1400_0000`, SBUS alias
-`0x6400_0000`). A `flash-base` inside
-`(0x1000_0000 - flash-size, 0x1000_0000 + psram-size)` fails at boot.
+56x's PSRAM is in MPI1 (SBUS `0x6000_0000`, CBUS `0x1000_0000`) plus the
+legacy 4 MiB part in MPI2 (SBUS `0x6080_0000`, CBUS `0x1080_0000`, default 4
+MiB); flash is in MPI3 (`0x1400_0000`, SBUS alias `0x6400_0000`). A `flash-base`
+CBUS range or SBUS alias pushing into either PSRAM view fails at boot; set
+`psram2-size=0` to leave MPI2 free for a NOR boot flash.
 
-57x's flash is in MPI3 (default `0x1402_0000`), PSRAM in MPI1 (CBUS
+57x's flash is usually in MPI3 (default `0x1402_0000`), PSRAM in MPI1 (CBUS
 `0x1000_0000`, SBUS `0x6000_0000`), and a second block in MPI2 (CBUS
-`0x1200_0000`, SBUS `0x6200_0000`, default 4 MiB, used by the EPD board). A
-`flash-base` CBUS range, or its SBUS alias (`+0x5000_0000`), pushing into either
-PSRAM view is rejected before boot.
+`0x1200_0000`, SBUS `0x6200_0000`, default 4 MiB, used by the EPD board's
+PSRAM). A `flash-base` CBUS range, or its SBUS alias (`+0x5000_0000`), pushing
+into either PSRAM view is rejected before boot. Boards that put a **NOR boot
+flash** on MPI2 (the EPD `dpi-hdk_lb57gyd7n6_epd` layout,
+`flash-base=0x12020000`) pass `psram2-size=0`: the MPI2 PSRAM view is then
+absent and the flash's CBUS range and SBUS alias are mapped there instead.
 
 58x's code flash is in MPI4 (default `0x1800_0000`), and the two PSRAMs are
 MPI1/MPI2 (CBUS `0x1000_0000`/`0x1200_0000`, SBUS `0x6000_0000`/`0x6200_0000`).

@@ -134,25 +134,26 @@ for bin in $BINARIES; do
     done
 done
 
-# MPI1 is PSRAM on the 56x. flash-base conflicts with it in two ways: the image's
-# CBUS segment reaches into PSRAM's CBUS window (base near 0x10000000-flash-size),
-# or flash's SBUS alias reaches into PSRAM's SBUS view (base above the window).
-# Both sides are rejected. The rejection side samples the first byte inside the
-# window past the lower bound and the byte before the upper bound; the accept
-# side samples both open-interval endpoints, the first address past the shadow
-# region and MPI5's non-default base. "Accepted" means qtest did not exit (124),
-# not a specific error code; a small kernel then confirms the base was really used.
+# MPI1 and MPI2 are PSRAM on the 56x (8 MB + 4 MB legacy). flash-base conflicts
+# with either in two ways: the image's CBUS segment reaches into a PSRAM CBUS
+# window, or flash's SBUS alias reaches into a PSRAM SBUS view. Both sides are
+# rejected. The rejection side samples the first byte inside a window past the
+# lower bound and the byte before the upper bound; the accept side samples open
+# interval endpoints and MPI5's non-default base. psram2-size=0 removes the
+# MPI2 PSRAM so a NOR boot flash can sit there. "Accepted" means qtest did not
+# exit (124); a small kernel then confirms the base was really used.
 if [ -x "$BUILD/qemu-system-arm" ]; then
     err=$(mktemp)
     bad=""
-    for base in 0x0ff00000 0xc0000000 0x10000000 0x10200000 0x103fffff 0x107fffff; do
+    for base in 0x0ff00000 0xc0000000 0x10000000 0x10200000 0x103fffff 0x107fffff \
+                0x10800000 0x10bfffff; do
         timeout 5 "$BUILD/qemu-system-arm" -M sf32lb56x,flash-base=$base \
             -accel qtest -display none -serial none -qtest stdio \
             </dev/null >/dev/null 2>"$err"
         rc=$?
         if [ "$rc" -eq 124 ]; then
             bad="$base was not rejected (qemu kept running)"
-        elif ! grep -q 'MPI1 PSRAM' "$err"; then
+        elif ! grep -q 'PSRAM mapping' "$err"; then
             bad="$base exited $rc with the wrong error: $(tail -1 "$err")"
         fi
         [ -n "$bad" ] && break
@@ -164,7 +165,7 @@ if [ -x "$BUILD/qemu-system-arm" ]; then
             -accel qtest -display none -serial none -qtest stdio \
             </dev/null >/dev/null 2>"$err"
         rc=$?
-        if [ "$rc" -eq 124 ] || ! grep -q 'MPI1 PSRAM' "$err"; then
+        if [ "$rc" -eq 124 ] || ! grep -q 'PSRAM mapping' "$err"; then
             bad="psram-size=0x8000000 did not get the default flash-base rejected"
         fi
     fi
@@ -176,17 +177,17 @@ if [ -x "$BUILD/qemu-system-arm" ]; then
             -accel qtest -display none -serial none -qtest stdio \
             </dev/null >/dev/null 2>"$err"
         rc=$?
-        if [ "$rc" -eq 124 ] || ! grep -q 'MPI1 PSRAM' "$err"; then
+        if [ "$rc" -eq 124 ] || ! grep -q 'PSRAM mapping' "$err"; then
             bad="the lower bound wrapped at flash-size=0x20000000"
         fi
     fi
-    for base in 0x0f000000 0x10800000 0x1C000000; do
+    for base in 0x0f000000 0x10c00000 0x1C000000; do
         [ -n "$bad" ] && break
         timeout 5 "$BUILD/qemu-system-arm" -M sf32lb56x,flash-base=$base \
             -accel qtest -display none -serial none -qtest stdio \
             </dev/null >/dev/null 2>"$err"
         rc=$?
-        if grep -q 'MPI1 PSRAM' "$err"; then
+        if grep -q 'PSRAM mapping' "$err"; then
             bad="$base was rejected when it should not have been"
         elif [ "$rc" -ne 124 ]; then
             bad="$base did not come up (exit $rc): $(tail -1 "$err")"
@@ -197,20 +198,20 @@ if [ -x "$BUILD/qemu-system-arm" ]; then
         printf '\x44\x33\x22\x11' > "$f"
         probe=$(printf 'readl 0x10800000\nreadl 0x60800000\n' | \
             timeout 5 "$BUILD/qemu-system-arm" \
-                -M sf32lb56x,flash-base=0x10800000 \
+                -M sf32lb56x,flash-base=0x10800000,psram2-size=0 \
                 -accel qtest -display none -serial none -qtest stdio \
                 -kernel "$f" 2>/dev/null)
         rm -f "$f"
         got=$(printf '%s\n' "$probe" | grep '^OK 0x' \
               | sed 's/^OK 0x0*//' | tr '\n' ' ')
         if [ "$got" != "11223344 11223344 " ]; then
-            bad="flash at 0x10800000 was not mapped there (read: ${got:-none})"
+            bad="flash at 0x10800000 with psram2-size=0 was not mapped there (read: ${got:-none})"
         fi
     fi
     if [ -n "$bad" ]; then
         fail "flash-base=$bad"
     else
-        pass "56x rejects only MPI1 PSRAM's shadow region (open interval 0x0f000000-0x10800000)"
+        pass "56x rejects flash-base conflicting with either PSRAM (MPI1 or MPI2), and maps MPI2 NOR with psram2-size=0"
     fi
     rm -f "$err"
 fi
@@ -361,10 +362,23 @@ if [ -x "$BUILD/qemu-system-arm" ]; then
             bad="$bad$base exited $rc without reporting an overlap: $(tail -1 "$err"); "
         fi
     done
+    if [ -z "$bad" ]; then
+        # MPI2 can carry a NOR boot flash instead of PSRAM (the EPD board's
+        # layout): psram2-size=0 removes the PSRAM2 view so flash-base can sit
+        # in MPI2's CBUS window and its SBUS alias is free.
+        timeout 5 "$BUILD/qemu-system-arm" \
+            -M "sf32lb57x,flash-base=0x12020000,psram2-size=0" \
+            -accel qtest -display none -serial none -qtest stdio \
+            </dev/null >/dev/null 2>"$err"
+        rc=$?
+        if [ "$rc" -ne 124 ]; then
+            bad="flash-base in MPI2 with psram2-size=0 did not come up (exit $rc): $(tail -1 "$err")"
+        fi
+    fi
     if [ -n "$bad" ]; then
         fail "57x boot arguments: $bad"
     else
-        pass "57x rejects flash-base views that conflict with either PSRAM"
+        pass "57x rejects conflicting flash-base views and maps MPI2 NOR with psram2-size=0"
     fi
     rm -f "$err"
 fi

@@ -29,6 +29,8 @@
 /* MPI1's address window, from QSPI1_MAX_SIZE in the SDK's mem_map.h. */
 #define SF32LB56X_QSPI1_WINDOW_SIZE 0x00400000ULL
 #define SF32LB56X_QSPI2_MEM_BASE    0x10800000ULL
+/* MPI2's address window, from QSPI2_MAX_SIZE in the SDK's mem_map.h. */
+#define SF32LB56X_QSPI2_WINDOW_SIZE 0x03c00000ULL
 #define SF32LB56X_QSPI3_MEM_BASE    0x14000000ULL
 #define SF32LB56X_QSPI5_MEM_BASE    0x1C000000ULL
 
@@ -123,6 +125,12 @@
  */
 #define SF32LB56X_PSRAM_BASE        0x60000000ULL
 #define SF32LB56X_PSRAM_SIZE        (8 * MiB)
+/*
+ * The 4 MB legacy PSRAM on MPI2 (boards with BSP_MPI2_MODE_5). Its SBUS view
+ * starts where MPI1's 8 MB ends, and QSPI2_MEM_BASE 0x1080_0000 aliases it.
+ */
+#define SF32LB56X_PSRAM2_BASE       0x60800000ULL
+#define SF32LB56X_PSRAM2_SIZE       (4 * MiB)
 
 /*
  * Peripheral windows. Note that HPSYS and LPSYS are the other way round from

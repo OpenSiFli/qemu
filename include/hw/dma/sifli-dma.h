@@ -119,7 +119,11 @@ struct SifliDmaState {
 
     /* Finishes a drain that ran past its per-call budget. */
     QEMUBH *drain_bh;
+    bool req_pending;
     unsigned drain_req;
+    /* A memory-to-memory channel that ran past its per-call budget. */
+    bool m2m_pending;
+    unsigned m2m_ch;
 };
 
 #endif /* HW_DMA_SIFLI_DMA_H */

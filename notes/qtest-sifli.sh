@@ -245,6 +245,14 @@ out=$(run \
     'readl 0x50081020' \
     'readl 0x50081028' \
     'readl 0x50081024' \
+    'writel 0x20004000 0x11223344' \
+    'writel 0x20005000 0x00000000' \
+    'writel 0x5008104c 0x20004000' \
+    'writel 0x50081050 0x20005000' \
+    'writel 0x50081048 0x0000012c' \
+    'writel 0x50081044 0x000040c1' \
+    'readl 0x50081048' \
+    'readl 0x20005000' \
     \
     'write 0x20001000 0x10 0x13543276094d2bef98b96af719000000' \
     'writel 0x50006018 0x00030000' \
@@ -382,6 +390,8 @@ check 0x11223344 "destination untouched (zero count, no transfer)"
 check 0x0        "CNDTR stays 0"
 check 0x20000300 "CM0AR not advanced"
 check 0x20000310 "CPAR not advanced"
+check 0x0        "long MEM2MEM (300 items, past the 256-item drain budget) reaches CNDTR3=0"
+check 0x11223344 "long MEM2MEM copy reaches the destination"
 
 echo
 echo "[7] EZIP: decompress to AHB"
@@ -1560,6 +1570,11 @@ out7e=$(printf '%s\n' \
     'readl 0x20002008' \
     'writel 0x60000000 0xdeadbeef' \
     'readl 0x10000000' \
+    'writel 0x60800000 0x12345678' \
+    'readl 0x10800000' \
+    'writel 0x10bffffc 0xcafef00d' \
+    'readl 0x60bffffc' \
+    'readl 0x10c00000' \
     | qtest_run "$QTEST_TIMEOUT" sf32lb56x -display none -serial none \
           -accel qtest)
 vals=$(echo "$out7e" | grep '^OK 0x')
@@ -1572,6 +1587,9 @@ check 0x44332211 "56x EZIP decodes PSRAM source: first 4 bytes"
 check 0x88776655 "56x EZIP decodes PSRAM source: next 4 bytes"
 check 0xccbbaa99 "56x EZIP decodes PSRAM source: last 4 bytes"
 check 0xdeadbeef "56x write SBUS, immediately visible at CBUS"
+check 0x12345678 "56x PSRAM2: write SBUS 0x60800000, visible at CBUS 0x10800000"
+check 0xcafef00d "56x PSRAM2 CBUS reaches 4 MB (0x10bffffc <-> 0x60bffffc)"
+check 0 "56x PSRAM2 CBUS view does not pass 4 MB (0x10c00000)"
 
 echo
 echo "[19] 56x ramless: PTC1 frame-complete interrupt and EXTDMA layer pointer"

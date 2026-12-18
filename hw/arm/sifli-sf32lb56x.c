@@ -66,6 +66,8 @@ struct Sifli56xMachineState {
     MemoryRegion lpsys_sram;
     MemoryRegion psram;
     MemoryRegion psram_cbus;
+    MemoryRegion psram2;
+    MemoryRegion psram2_cbus;
 
     Clock *sysclk;
 
@@ -81,8 +83,9 @@ struct Sifli56xMachineState {
     uint32_t flash_base;
     uint32_t flash_size;
 
-    /* Off-chip PSRAM, on MPI1. */
+    /* Off-chip PSRAM, on MPI1; the legacy part on MPI2 is a board property. */
     uint32_t psram_size;
+    uint32_t psram2_size;
 
     /*
      * Path to the vendor's ezip decoder, handed to the EZIP model. Only the
@@ -106,6 +109,7 @@ static void sifli_machine_instance_init(Object *obj)
     s->flash_base = SF32LB56X_QSPI3_MEM_BASE;
     s->flash_size = SF32LB56X_FLASH_SIZE;
     s->psram_size = SF32LB56X_PSRAM_SIZE;
+    s->psram2_size = SF32LB56X_PSRAM2_SIZE;
 }
 
 static void sifli_get_flash_base(Object *obj, Visitor *v, const char *name,
@@ -129,19 +133,31 @@ static void sifli_get_flash_base(Object *obj, Visitor *v, const char *name,
 static bool sifli_flash_base_overlaps_psram(Sifli56xMachineState *s,
                                             uint32_t value)
 {
-    uint64_t upper = (uint64_t)SF32LB56X_QSPI1_MEM_BASE + s->psram_size;
+    uint64_t end = (uint64_t)value + s->flash_size;
     uint64_t alias = (uint64_t)value + SIFLI_SBUS_OFFSET;
+    uint64_t alias_end = alias + s->flash_size;
 
     /*
      * The machine adds the alias offset with 32-bit arithmetic, so a base
      * that wraps it would map the alias where the tests below never look.
      */
-    if (alias > UINT32_MAX) {
+    if (alias > UINT32_MAX || end > UINT32_MAX) {
         return true;
     }
 
-    return (uint64_t)value + s->flash_size > SF32LB56X_QSPI1_MEM_BASE &&
-           value < upper;
+    return
+        (s->psram_size &&
+         value < SF32LB56X_QSPI1_MEM_BASE + (uint64_t)s->psram_size &&
+         end > SF32LB56X_QSPI1_MEM_BASE) ||
+        (s->psram2_size &&
+         value < SF32LB56X_QSPI2_MEM_BASE + (uint64_t)s->psram2_size &&
+         end > SF32LB56X_QSPI2_MEM_BASE) ||
+        (s->psram_size &&
+         alias < SF32LB56X_PSRAM_BASE + (uint64_t)s->psram_size &&
+         alias_end > SF32LB56X_PSRAM_BASE) ||
+        (s->psram2_size &&
+         alias < SF32LB56X_PSRAM2_BASE + (uint64_t)s->psram2_size &&
+         alias_end > SF32LB56X_PSRAM2_BASE);
 }
 
 static void sifli_set_flash_base(Object *obj, Visitor *v, const char *name,
@@ -200,6 +216,27 @@ static void sifli_set_psram_size(Object *obj, Visitor *v, const char *name,
     s->psram_size = value;
 }
 
+static void sifli_get_psram2_size(Object *obj, Visitor *v, const char *name,
+                                  void *opaque, Error **errp)
+{
+    Sifli56xMachineState *s = SIFLI_SF32LB56X_MACHINE(obj);
+    uint32_t value = s->psram2_size;
+
+    visit_type_uint32(v, name, &value, errp);
+}
+
+static void sifli_set_psram2_size(Object *obj, Visitor *v, const char *name,
+                                  void *opaque, Error **errp)
+{
+    Sifli56xMachineState *s = SIFLI_SF32LB56X_MACHINE(obj);
+    uint32_t value;
+
+    if (!visit_type_uint32(v, name, &value, errp)) {
+        return;
+    }
+    s->psram2_size = value;
+}
+
 static char *sifli_get_ezip_tool(Object *obj, Error **errp)
 {
     Sifli56xMachineState *s = SIFLI_SF32LB56X_MACHINE(obj);
@@ -229,7 +266,7 @@ static void sifli_sf32lb56x_init(MachineState *machine)
      * only conflicts once psram-size is final; decide on the finished map.
      */
     if (sifli_flash_base_overlaps_psram(s, s->flash_base)) {
-        error_report("flash-base 0x%08x overlaps the MPI1 PSRAM mapping",
+        error_report("flash-base 0x%08x overlaps a PSRAM mapping",
                      s->flash_base);
         exit(1);
     }
@@ -284,21 +321,39 @@ static void sifli_sf32lb56x_init(MachineState *machine)
      * believes it is up, what it does with the memory is ordinary loads and
      * stores.
      */
-    memory_region_init_ram(&s->psram, NULL, "sifli.psram",
-                           s->psram_size, &error_fatal);
-    memory_region_add_subregion(sysmem, SF32LB56X_PSRAM_BASE, &s->psram);
+    if (s->psram_size) {
+        memory_region_init_ram(&s->psram, NULL, "sifli.psram",
+                               s->psram_size, &error_fatal);
+        memory_region_add_subregion(sysmem, SF32LB56X_PSRAM_BASE, &s->psram);
 
+        /*
+         * PSRAM is on MPI1: the CBUS window 0x1000_0000 and the SBUS view
+         * 0x6000_0000 reach the same RAM. The MPI1 window is 4 MB, so only
+         * that much of the PSRAM has a CBUS view; the rest is SBUS-only.
+         */
+        memory_region_init_alias(&s->psram_cbus, NULL, "sifli.psram-cbus",
+                                 &s->psram, 0,
+                                 MIN(s->psram_size,
+                                     (uint32_t)SF32LB56X_QSPI1_WINDOW_SIZE));
+        memory_region_add_subregion(sysmem, SF32LB56X_QSPI1_MEM_BASE,
+                                    &s->psram_cbus);
+    }
     /*
-     * PSRAM is on MPI1: the CBUS window 0x1000_0000 and the SBUS view
-     * 0x6000_0000 reach the same RAM. The MPI1 window is 4 MB, so only that
-     * much of the PSRAM has a CBUS view; the rest is SBUS-only.
+     * The legacy PSRAM on MPI2 (BSP_MPI2_MODE_5 boards): SBUS at 0x6080_0000,
+     * CBUS at 0x1080_0000. Setting psram2-size=0 removes it, leaving MPI2
+     * free for a NOR boot flash.
      */
-    memory_region_init_alias(&s->psram_cbus, NULL, "sifli.psram-cbus",
-                             &s->psram, 0,
-                             MIN(s->psram_size,
-                                 (uint32_t)SF32LB56X_QSPI1_WINDOW_SIZE));
-    memory_region_add_subregion(sysmem, SF32LB56X_QSPI1_MEM_BASE,
-                                &s->psram_cbus);
+    if (s->psram2_size) {
+        memory_region_init_ram(&s->psram2, NULL, "sifli.psram2",
+                               s->psram2_size, &error_fatal);
+        memory_region_add_subregion(sysmem, SF32LB56X_PSRAM2_BASE, &s->psram2);
+        memory_region_init_alias(&s->psram2_cbus, NULL, "sifli.psram2-cbus",
+                                 &s->psram2, 0,
+                                 MIN(s->psram2_size,
+                                     (uint32_t)SF32LB56X_QSPI2_WINDOW_SIZE));
+        memory_region_add_subregion(sysmem, SF32LB56X_QSPI2_MEM_BASE,
+                                    &s->psram2_cbus);
+    }
 
     /*
      * The SBUS alias of the same flash: the CPU and every bus master read
@@ -722,6 +777,13 @@ static void sifli_sf32lb56x_class_init(ObjectClass *oc, const void *data)
     object_class_property_set_description(oc, "psram-size",
         "Size of the MPI1 PSRAM in bytes (board property: mem_map.h takes it "
         "from BSP_QSPI1_MEM_SIZE)");
+    object_class_property_add(oc, "psram2-size", "uint32",
+                              sifli_get_psram2_size, sifli_set_psram2_size,
+                              NULL, NULL);
+    object_class_property_set_description(oc, "psram2-size",
+        "Size of the legacy MPI2 PSRAM in bytes (board property: "
+        "BSP_QSPI2_MEM_SIZE when BSP_MPI2_MODE is a PSRAM mode; 0 leaves MPI2 "
+        "free for a NOR boot flash)");
 
     /*
      * This one cannot have a default: QEMU is not run from the SDK and has

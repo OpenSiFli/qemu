@@ -47,6 +47,13 @@
  * sifli_dma_drain_bh().
  */
 #define SIFLI_DMA_MAX_DRAIN     256
+/*
+ * A memory-to-memory copy is a single long transfer rather than a stream of
+ * peripheral requests; moving only 256 items per turn would take thousands of
+ * main-loop trips for one framebuffer flush. A larger budget still yields
+ * between chunks so one guest MMIO write cannot starve the rest of the VM.
+ */
+#define SIFLI_DMA_M2M_DRAIN     4096
 
 /* The request number a channel is currently wired to, from CSELRn. */
 static unsigned sifli_dma_req_of_channel(SifliDmaState *s, unsigned i)
@@ -219,15 +226,25 @@ static void sifli_dma_service(SifliDmaState *s, unsigned req)
          * once this device callback has unwound.
          */
         s->drain_req = req;
+        s->req_pending = true;
         qemu_bh_schedule(s->drain_bh);
     }
 }
+
+static void sifli_dma_run_mem2mem(SifliDmaState *s, unsigned i);
 
 static void sifli_dma_drain_bh(void *opaque)
 {
     SifliDmaState *s = opaque;
 
-    sifli_dma_service(s, s->drain_req);
+    if (s->m2m_pending) {
+        s->m2m_pending = false;
+        sifli_dma_run_mem2mem(s, s->m2m_ch);
+    }
+    if (s->req_pending) {
+        s->req_pending = false;
+        sifli_dma_service(s, s->drain_req);
+    }
 }
 
 /*
@@ -239,21 +256,27 @@ static void sifli_dma_drain_bh(void *opaque)
 static void sifli_dma_run_mem2mem(SifliDmaState *s, unsigned i)
 {
     unsigned pass;
+    SifliDmaChannel *ch = &s->ch[i];
 
     /*
      * A channel enabled with a zero count has nothing to move. The LCD's PTC
      * code loader is enabled in exactly that state and gets its count from
      * the PTC program later.
      */
-    if (!s->ch[i].cndtr) {
+    if (!ch->cndtr) {
         return;
     }
 
-    for (pass = 0; pass < SIFLI_DMA_MAX_DRAIN; pass++) {
-        if (!(s->ch[i].ccr & DMA_CCR_EN)) {
+    for (pass = 0; pass < SIFLI_DMA_M2M_DRAIN; pass++) {
+        if (!(ch->ccr & DMA_CCR_EN)) {
             break;
         }
         sifli_dma_transfer(s, i);
+    }
+    if ((ch->ccr & DMA_CCR_EN) && ch->cndtr) {
+        s->m2m_ch = i;
+        s->m2m_pending = true;
+        qemu_bh_schedule(s->drain_bh);
     }
 }
 
@@ -491,6 +514,8 @@ static void sifli_dma_reset(DeviceState *dev)
     s->cselr[1] = 0;
     s->dbgsel = 0;
     s->servicing = false;
+    s->req_pending = false;
+    s->m2m_pending = false;
     qemu_bh_cancel(s->drain_bh);
     memset(s->req_level, 0, sizeof(s->req_level));
 

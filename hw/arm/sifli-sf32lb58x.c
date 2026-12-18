@@ -145,13 +145,17 @@ static bool sifli_flash_base_overlaps_psram(Sifli58xMachineState *s,
         return true;
     }
 
-    return (value < SF32LB58X_QSPI1_MEM_BASE + SF32LB58X_QSPI1_WINDOW_SIZE &&
+    return (s->psram_size &&
+            value < SF32LB58X_QSPI1_MEM_BASE + SF32LB58X_QSPI1_WINDOW_SIZE &&
             end > SF32LB58X_QSPI1_MEM_BASE) ||
-           (value < SF32LB58X_QSPI2_MEM_BASE + SF32LB58X_QSPI1_WINDOW_SIZE &&
+           (s->psram2_size &&
+            value < SF32LB58X_QSPI2_MEM_BASE + SF32LB58X_QSPI1_WINDOW_SIZE &&
             end > SF32LB58X_QSPI2_MEM_BASE) ||
-           (alias < SF32LB58X_PSRAM_BASE + s->psram_size &&
+           (s->psram_size &&
+            alias < SF32LB58X_PSRAM_BASE + s->psram_size &&
             alias + s->flash_size > SF32LB58X_PSRAM_BASE) ||
-           (alias < SF32LB58X_PSRAM2_BASE + s->psram2_size &&
+           (s->psram2_size &&
+            alias < SF32LB58X_PSRAM2_BASE + s->psram2_size &&
             alias + s->flash_size > SF32LB58X_PSRAM2_BASE);
 }
 
@@ -429,27 +433,31 @@ static void sifli_sf32lb58x_init(MachineState *machine)
      * already answer; once the firmware believes they are up, what it does
      * with the memory is ordinary loads and stores.
      */
-    memory_region_init_ram(&s->psram, NULL, "sifli.psram",
-                           s->psram_size, &error_fatal);
-    memory_region_add_subregion(sysmem, SF32LB58X_PSRAM_BASE, &s->psram);
+    if (s->psram_size) {
+        memory_region_init_ram(&s->psram, NULL, "sifli.psram",
+                               s->psram_size, &error_fatal);
+        memory_region_add_subregion(sysmem, SF32LB58X_PSRAM_BASE, &s->psram);
 
-    memory_region_init_alias(&s->psram_cbus, NULL, "sifli.psram-cbus",
-                             &s->psram, 0,
-                             MIN(s->psram_size,
-                                 (uint32_t)SF32LB58X_QSPI1_WINDOW_SIZE));
-    memory_region_add_subregion(sysmem, SF32LB58X_QSPI1_MEM_BASE,
-                                &s->psram_cbus);
+        memory_region_init_alias(&s->psram_cbus, NULL, "sifli.psram-cbus",
+                                 &s->psram, 0,
+                                 MIN(s->psram_size,
+                                     (uint32_t)SF32LB58X_QSPI1_WINDOW_SIZE));
+        memory_region_add_subregion(sysmem, SF32LB58X_QSPI1_MEM_BASE,
+                                    &s->psram_cbus);
+    }
 
-    memory_region_init_ram(&s->psram2, NULL, "sifli.psram2",
-                           s->psram2_size, &error_fatal);
-    memory_region_add_subregion(sysmem, SF32LB58X_PSRAM2_BASE, &s->psram2);
+    if (s->psram2_size) {
+        memory_region_init_ram(&s->psram2, NULL, "sifli.psram2",
+                               s->psram2_size, &error_fatal);
+        memory_region_add_subregion(sysmem, SF32LB58X_PSRAM2_BASE, &s->psram2);
 
-    memory_region_init_alias(&s->psram2_cbus, NULL, "sifli.psram2-cbus",
-                             &s->psram2, 0,
-                             MIN(s->psram2_size,
-                                 (uint32_t)SF32LB58X_QSPI1_WINDOW_SIZE));
-    memory_region_add_subregion(sysmem, SF32LB58X_QSPI2_MEM_BASE,
-                                &s->psram2_cbus);
+        memory_region_init_alias(&s->psram2_cbus, NULL, "sifli.psram2-cbus",
+                                 &s->psram2, 0,
+                                 MIN(s->psram2_size,
+                                     (uint32_t)SF32LB58X_QSPI1_WINDOW_SIZE));
+        memory_region_add_subregion(sysmem, SF32LB58X_QSPI2_MEM_BASE,
+                                    &s->psram2_cbus);
+    }
 
     /* CPU, NVIC and SysTick */
     object_initialize_child(OBJECT(s), "armv7m", &s->armv7m, TYPE_ARMV7M);

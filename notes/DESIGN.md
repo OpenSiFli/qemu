@@ -2856,8 +2856,8 @@ Under `-M sf32lb56x -kernel main.elf` (no `-device`: the panel is ramless DPI),
 serial shows `EPIC blend succeeded` and `draw_rect_async called`; the screendump
 is 1024×600, and verify item [12] checks the four sample points. Item [13] is
 separate: it boots the tick-path `hello_world` images and waits for `msh />`.
-The model builds 8MB of PSRAM even though the board carries 12MB (MPI1 8 +
-MPI2 4), because the firmware's `PSRAM_SIZE` is 8MB. `n16r12n1`'s MPI3 is NOR,
+The model maps the board's full 12MB: MPI1 8MB (default `psram-size`) and the
+legacy MPI2 part 4MB at 0x6080_0000 (default `psram2-size`). `n16r12n1`'s MPI3 is NOR,
 so code XIPs directly at 0x1400_0000; the NAND board `a128r12n1` would need a
 NAND model and an exec remap.
 
