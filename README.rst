@@ -31,6 +31,19 @@ QEMU as a whole is released under the GNU General Public License,
 version 2. For full licensing details, consult the LICENSE file.
 
 
+SiFli SF32 fork
+===============
+This tree adds QEMU machines and peripheral models for SiFli SF32LB52x /
+56x / 57x / 58x (Cortex-M33) boards. The fork's documentation lives in
+``notes/``:
+
+* `notes/USAGE.md <notes/USAGE.md>`_: running the machines and attaching
+  panels, touch controllers and firmware images.
+* `notes/DESIGN.md <notes/DESIGN.md>`_: the models, their register-level
+  scope and the series differences.
+* `notes/build-and-verify.md <notes/build-and-verify.md>`_: building and
+  running the verification and acceptance tests.
+
 Documentation
 =============
 
