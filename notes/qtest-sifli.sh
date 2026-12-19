@@ -963,6 +963,38 @@ strip_array() {
 if [ ! -x "$TOOL" ] || [ ! -r "$ASSET_SRC" ] || [ ! -r "$ASSET_PIX" ]; then
     echo "  [SKIP] missing $TOOL or SDK assets; point SIFLI_SDK at the SDK root to enable"
 else
+    # Windows ezip.exe prefixes -outdir to a relative forward-slash input path
+    # and produces no output, so the model must pass absolute paths (see
+    # sifli-ezip.c). Linux ezip_linux accepts relative ones, so wrap the tool
+    # and reject them here; reverting the arguments then fails this item. The
+    # relative TMPDIR below also makes g_dir_make_tmp return a relative path,
+    # so dropping the model's canonicalization fails too.
+    REAL_TOOL=$TOOL
+    case "$REAL_TOOL" in
+        /*) ;;
+        *) REAL_TOOL="$PWD/$REAL_TOOL" ;;
+    esac
+    EZIP_WRAP=$(mktemp)
+    trap 'rm -f "${EZIP_WRAP:-}"' EXIT
+    REAL_TOOL_ESC=$(printf '%s' "$REAL_TOOL" | sed "s/'/'\\\\''/g")
+    cat > "$EZIP_WRAP" <<EOF
+#!/bin/sh
+real='$REAL_TOOL_ESC'
+prev=
+for a in "\$@"; do
+    case "\$prev" in
+        -convert|-outdir)
+            case "\$a" in
+                /*) ;;
+                *) echo "ezip wrapper: \$prev needs an absolute path, got \$a" >&2; exit 2 ;;
+            esac ;;
+    esac
+    prev=\$a
+done
+exec "\$real" "\$@"
+EOF
+    chmod +x "$EZIP_WRAP"
+    TOOL=$EZIP_WRAP
     src_hex=$(strip_array "$ASSET_SRC")
     pix_hex=$(strip_array "$ASSET_PIX")
     src_len=$(( ${#src_hex} / 2 ))
@@ -979,7 +1011,7 @@ else
                 'writel 0x5000600c 0x00000001' \
                 'writel 0x50006000 0x00000001' \
                 "b64read 0x20005000 $pix_len" \
-            | qtest_run "$QTEST_TOOL_TIMEOUT" "sf32lb52x,ezip-tool=$TOOL" \
+            | TMPDIR=. qtest_run "$QTEST_TOOL_TIMEOUT" "sf32lb52x,ezip-tool=$TOOL" \
                   -display none -serial none -accel qtest)
         # b64read is the only reply with a payload (write/writel answer just OK).
         got=$(echo "$out9" | grep '^OK .' | tail -1 | sed 's/^OK //')
@@ -1231,7 +1263,7 @@ HEX
                 'writel 0x500070d0 0x00000001' \
                 'writel 0x50007000 0x00000001' \
                 'read 0x20005000 8' \
-            | qtest_run "$QTEST_TOOL_TIMEOUT" "sf32lb52x,ezip-tool=$TOOL" \
+            | TMPDIR=. qtest_run "$QTEST_TOOL_TIMEOUT" "sf32lb52x,ezip-tool=$TOOL" \
                   -display none -serial none -accel qtest)
         got=$(echo "$out9d" | grep '^OK 0x' | tail -1 \
               | sed 's/^OK //')

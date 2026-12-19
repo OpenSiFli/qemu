@@ -426,8 +426,11 @@ def build_ezip_asset(elf, dest, tool=None):
 
     This uses **the model's own command** (see hw/display/sifli-ezip.c):
 
-        ezip -convert in/image.ezip -spt 1 -dpt 1 -binfile 1 \\
-             -dec_off_no_header 0 -outdir out
+        ezip -convert <abs>/in/image.ezip -spt 1 -dpt 1 -binfile 1 \\
+             -dec_off_no_header 0 -outdir <abs>/out
+
+    Both paths are absolute because Windows ezip.exe prefixes -outdir to a
+    relative forward-slash input and produces no output.
 
     `-dpt 1` is essential: `-spt 1` alone yields a PNG, and `-dpt 0` yields
     another RGB888 variant whose pixels do not match what co-engine really uses
@@ -449,11 +452,17 @@ def build_ezip_asset(elf, dest, tool=None):
         out_dir = os.path.join(tmpdir, "out")
         os.mkdir(in_dir)
         os.mkdir(out_dir)
-        with open(os.path.join(in_dir, "image.ezip"), "wb") as f:
+        in_path = os.path.join(in_dir, "image.ezip")
+        with open(in_path, "wb") as f:
             f.write(blob)
-        argv = [os.path.abspath(tool), "-convert", "in/image.ezip",
+        argv = [os.path.abspath(tool), "-convert", in_path,
                 "-spt", "1", "-dpt", "1", "-binfile", "1",
-                "-dec_off_no_header", "0", "-outdir", "out"]
+                "-dec_off_no_header", "0", "-outdir", out_dir]
+        for flag in ("-convert", "-outdir"):
+            val = argv[argv.index(flag) + 1]
+            if not os.path.isabs(val):
+                raise RuntimeError("%s path must be absolute: %s"
+                                   % (flag, val))
         proc = subprocess.run(argv, cwd=tmpdir, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT)
         out_path = os.path.join(out_dir, "image.bin")

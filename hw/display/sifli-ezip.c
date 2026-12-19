@@ -331,6 +331,11 @@ static bool ezip_decode_lz4(const uint8_t *in, size_t in_len, EzipBuffer *out)
  * overwrite the file it was reading. Trailing bytes past the end of the
  * bitstream are harmless -- the bitstream says how long it is, and feeding
  * it 4K of erased flash still produced identical pixels.
+ *
+ * Both paths passed to the tool are absolute: Windows ezip.exe mishandles a
+ * relative forward-slash input (in/image.ezip): it prefixes outdir and looks
+ * for out\in/image.bin, producing no output. Absolute paths work in both
+ * builds.
  */
 static bool ezip_decode_proprietary_pixels(SifliEzipState *s, const uint8_t *in,
                                            size_t in_len, EzipBuffer *out,
@@ -340,6 +345,7 @@ static bool ezip_decode_proprietary_pixels(SifliEzipState *s, const uint8_t *in,
                                            bool rgb888)
 {
     g_autofree char *tmpdir = NULL;
+    g_autofree char *tmpdir_abs = NULL;
     g_autofree char *in_dir = NULL;
     g_autofree char *out_dir = NULL;
     g_autofree char *in_path = NULL;
@@ -381,8 +387,10 @@ static bool ezip_decode_proprietary_pixels(SifliEzipState *s, const uint8_t *in,
         qemu_log_mask(LOG_GUEST_ERROR, "sifli-ezip: %s\n", err->message);
         return false;
     }
-    in_dir = g_build_filename(tmpdir, "in", NULL);
-    out_dir = g_build_filename(tmpdir, "out", NULL);
+    /* TMPDIR may be relative; the tool needs absolute paths. */
+    tmpdir_abs = g_canonicalize_filename(tmpdir, NULL);
+    in_dir = g_build_filename(tmpdir_abs, "in", NULL);
+    out_dir = g_build_filename(tmpdir_abs, "out", NULL);
     if (g_mkdir(in_dir, 0700) != 0 || g_mkdir(out_dir, 0700) != 0) {
         qemu_log_mask(LOG_GUEST_ERROR, "sifli-ezip: cannot make %s\n", tmpdir);
         goto out;
@@ -401,7 +409,7 @@ static bool ezip_decode_proprietary_pixels(SifliEzipState *s, const uint8_t *in,
 
     argv[argc++] = tool_abs;
     argv[argc++] = "-convert";
-    argv[argc++] = "in/image.ezip";
+    argv[argc++] = in_path;
     argv[argc++] = "-spt";
     argv[argc++] = "1";
     argv[argc++] = "-dpt";
@@ -411,10 +419,10 @@ static bool ezip_decode_proprietary_pixels(SifliEzipState *s, const uint8_t *in,
     argv[argc++] = "-dec_off_no_header";
     argv[argc++] = "0";
     argv[argc++] = "-outdir";
-    argv[argc++] = "out";
+    argv[argc++] = out_dir;
     argv[argc] = NULL;
 
-    spawned = g_spawn_sync(tmpdir, (char **)argv, NULL,
+    spawned = g_spawn_sync(tmpdir_abs, (char **)argv, NULL,
                            G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL,
                            &stdout_text, NULL, &status, &err);
     if (!spawned) {

@@ -1220,7 +1220,11 @@ the process does not exit after the commands finish. The script counts "one `OK`
 reply per command sent", and once all replies are in it SIGKILLs the process
 (SIGTERM takes 25 seconds to exit a session with an ezip-tool). `SIFLI_QTEST_TIMEOUT` /
 `SIFLI_QTEST_TOOL_TIMEOUT` (default 1/30 seconds) are only the backstop for a
-hung model; do not change them back to 30/90 seconds.
+hung model; do not change them back to 30/90 seconds. Item [9] wraps the EZIP
+tool with a check that rejects relative `-convert`/`-outdir` values, because
+Linux `ezip_linux` accepts them while Windows `ezip.exe` does not, and runs it
+with `TMPDIR=.` so the model's temp-directory canonicalization is exercised
+(DESIGN.md §6.3).
 
 Twenty-three checks, exit code 0 when all pass, directly usable in CI. Ten need
 nothing but the build; the other thirteen need SDK-built firmware. That line is

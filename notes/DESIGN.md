@@ -660,9 +660,18 @@ buffer). So the machine property `ezip-tool=` (or the environment variable
 it synchronously with `g_spawn_sync()`:
 
 ```
-ezip -convert in/image.ezip -spt 1 -dpt 1 -binfile 1 \
-     -dec_off_no_header 0 -outdir out
+ezip -convert <abs>/in/image.ezip -spt 1 -dpt 1 -binfile 1 \
+     -dec_off_no_header 0 -outdir <abs>/out
 ```
+
+Both paths are absolute: the Windows `ezip.exe` prefixes `-outdir` to a
+relative forward-slash input and looks for `out\in/image.bin`, producing no
+output; absolute paths behave the same in both builds. qtest [9] wraps
+`ezip_linux` with a check that rejects relative `-convert`/`-outdir` values
+and runs with a relative `TMPDIR`, so reverting either the arguments or the
+temp-directory canonicalization fails on Linux too. `build_ezip_asset()` in
+`notes/realboard/common.py` validates the same absolute-path rule before
+spawning.
 
 Two details were calibrated against the SDK's own assets, not guessed:
 `-binfile 1` changes the extension to `.bin` (the output is `image.bin`, not
