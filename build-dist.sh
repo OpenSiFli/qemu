@@ -17,8 +17,9 @@
 #   macOS    nothing, but third-party libraries are linked statically
 #            (build-static-deps.sh) so only system libraries remain. Without
 #            that the binaries would carry absolute Homebrew paths.
-#   Windows  the MSYS2 DLLs, copied next to the executables. There is no
-#            package manager on a stock Windows machine to get them from.
+#   Windows  the MSYS2 DLLs and GLib's gspawn-win64-helper*.exe, copied next
+#            to the executables. There is no package manager on a stock
+#            Windows machine to get them from.
 #
 # Usage: bash build-dist.sh
 #
@@ -248,7 +249,26 @@ macos)
     echo "  statically linked; re-signed"
     ;;
 windows)
-    for bin in "${BINARIES[@]}"; do
+    # GLib's g_spawn_sync() on Windows always runs a helper executable (it
+    # picks -console.exe when attached to a console, the plain one otherwise);
+    # nothing in an import table names it, so ldd cannot see it. GLib looks
+    # for it first beside libglib-2.0-0.dll, and its absence makes every spawn
+    # fail with "Failed to execute helper program (No such file or
+    # directory)" -- sifli-ezip's vendor decoder is one.
+    for helper in gspawn-win64-helper.exe gspawn-win64-helper-console.exe; do
+        if [ ! -f "/mingw64/bin/${helper}" ]; then
+            echo "ERROR: /mingw64/bin/${helper} is missing; GLib's g_spawn_sync cannot run" >&2
+            exit 1
+        fi
+        cp -L "/mingw64/bin/${helper}" "${DIST_DIR}/bin/"
+    done
+
+    # The helpers are executables too, so their DLL imports belong in the
+    # closure check and copy loop below.
+    WIN_BINARIES=("${BINARIES[@]}" \
+                  "${DIST_DIR}/bin/gspawn-win64-helper.exe" \
+                  "${DIST_DIR}/bin/gspawn-win64-helper-console.exe")
+    for bin in "${WIN_BINARIES[@]}"; do
         while read -r dll; do
             [ -n "${dll}" ] || continue
             cp -L "${dll}" "${DIST_DIR}/bin/"
@@ -276,7 +296,7 @@ windows)
     # /mingw64 is sitting next to it, including the SDL3.dll that sdl2-compat
     # loads at runtime (checked explicitly below).
     missing=""
-    for bin in "${BINARIES[@]}"; do
+    for bin in "${WIN_BINARIES[@]}"; do
         while read -r name path; do
             case "${path}" in
                 /mingw64/*)
@@ -291,12 +311,15 @@ windows)
        && [ ! -e "${DIST_DIR}/bin/SDL3.dll" ]; then
         missing="${missing} SDL3.dll"
     fi
+    for helper in gspawn-win64-helper.exe gspawn-win64-helper-console.exe; do
+        [ -e "${DIST_DIR}/bin/${helper}" ] || missing="${missing} ${helper}"
+    done
     if [ -n "${missing}" ]; then
-        echo "ERROR: bundle is missing DLLs:${missing}" >&2
+        echo "ERROR: bundle is missing runtime files:${missing}" >&2
         exit 1
     fi
     rmdir "${DIST_DIR}/lib"
-    echo "  bundled $(ls -1 "${DIST_DIR}"/bin/*.dll 2>/dev/null | wc -l) DLLs, closure complete"
+    echo "  bundled $(ls -1 "${DIST_DIR}"/bin/*.dll 2>/dev/null | wc -l) DLLs plus gspawn helpers, closure complete"
     ;;
 esac
 

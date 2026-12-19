@@ -1595,7 +1595,7 @@ paid larger runners (`macos-latest-large`).
 |---|---|---|
 | Linux | **nothing** | see §6.3 |
 | macOS | statically linked, no dylibs | otherwise the binary contains absolute paths such as `/opt/homebrew/opt/glib/lib/...`, and machines without that Homebrew cannot run it |
-| Windows | MSYS2 DLLs | stock Windows has no package manager to obtain them |
+| Windows | MSYS2 DLLs and GLib's `gspawn-win64-helper*.exe` | stock Windows has no package manager to obtain them; GLib's `g_spawn_sync()` runs the helper as a separate program, not a DLL |
 
 ### 6.3 Why Linux bundles no libraries
 
@@ -1640,7 +1640,7 @@ What must be verified is the **references**, not the **behaviour**:
 | Platform | Check | Where |
 |---|---|---|
 | macOS | whether `otool -L` lists any non-system library path | `build-dist.sh` |
-| Windows | whether every DLL resolved from `/mingw64` sits next to the exe, plus `SDL3.dll` when the bundled `SDL2.dll` is `sdl2-compat` | `build-dist.sh` |
+| Windows | whether every DLL resolved from `/mingw64` sits next to the exe, plus `SDL3.dll` when the bundled `SDL2.dll` is `sdl2-compat`, and always both `gspawn-win64-helper*.exe` | `build-dist.sh` |
 
 Either failing exits 1.
 **Runtime-loaded DLLs defeat that check.** MSYS2's SDL2 package is now
@@ -1649,6 +1649,13 @@ from `SDL_Init()`, so `SDL3.dll` is not in any import table and `ldd` never
 lists it. The build runner's `/mingw64/bin` hides the omission, while a stock
 Windows machine reports `Failed loading SDL3 library`. `build-dist.sh` copies
 `SDL3.dll` when the bundled `SDL2.dll` asks for it and asserts it is present.
+**Programs loaded at runtime defeat it too.** GLib's `g_spawn_sync()` on
+Windows runs `gspawn-win64-helper-console.exe` (or `gspawn-win64-helper.exe`
+when no console is attached), looked up first beside `libglib-2.0-0.dll`; it is
+not in any import table. Without it `sifli-ezip`'s vendor decoder fails with
+`Failed to execute helper program (No such file or directory)` and EPIC layers
+fed by the EZIP co-engine stay black. `build-dist.sh` copies both helpers and
+fails if either is absent from `/mingw64/bin`.
 As a catch-all guard, CI also runs the Windows exe outside MSYS2 with `PATH`
 reduced to the system directories and requires `--version` to finish within
 15 seconds; a DLL found nowhere makes the process hang on a Windows error
