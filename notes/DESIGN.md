@@ -675,8 +675,9 @@ spawning.
 
 Two details were calibrated against the SDK's own assets, not guessed:
 `-binfile 1` changes the extension to `.bin` (the output is `image.bin`, not
-`image.ezip`); the output file has a 4-byte container header (width and height,
-big-endian u16) that must be skipped before writing to `DST_ADDR` and is also
+`image.ezip`); the output file has a 4-byte little-endian container header with
+width at bits 10..20, height at bits 21..31 and the LVGL colour format at bits
+0..4. It must be skipped before writing to `DST_ADDR`, and the fields are also
 used to fill `DB_DATA1`.
 
 **Palette streams need alpha decoded twice.** A type 0x13 (PXL_RGB565) stream
