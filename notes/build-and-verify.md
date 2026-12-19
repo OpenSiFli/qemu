@@ -12,7 +12,7 @@ first four, **distributable artifacts** use the last two.
 | File | Purpose |
 |---|---|
 | `build-sifli.sh` | local build (skips configure once done; day to day only ninja runs) |
-| `verify-sifli.sh` | all twenty-two checks in one command; exit code is CI-ready |
+| `verify-sifli.sh` | all twenty-three checks in one command; exit code is CI-ready |
 | `qtest-sifli.sh` | peripheral write paths on their own; called by verify item 7 |
 | `qtest-touch.py` | `qtest-sifli.sh` item [17]: the touch chain, needing qtest and QMP interleaved |
 | `DESIGN.md` | model architecture and machine family (§0–§17) |
@@ -367,6 +367,31 @@ must get through BT_MAC RC calibration, EFUSEC PKGID and MPI OPSRAM calibration;
 58x must fetch vectors from PSRAM1 and copy the RETM veneers in
 (`DESIGN.md` §12.8). Override the firmware paths with `SIFLI_EPIC57_FW=` /
 `SIFLI_EPIC58_FW=`; pass `-` to skip.
+
+#### `example/rt_device/gpio` — GPIO2 input interrupt on 58x
+
+The example puts a rising/falling interrupt on `Pin_In` and toggles `Pin_Out`
+every second. On 58x those are PB29 and PB28 (`rt_pin` numbers 125 and 124,
+i.e. GPIO2 pins 29 and 28); on the board a jumper wires them together. In QEMU
+the model does not connect an output to an input; item 20 injects PB29 with
+qtest `set_irq_in /machine/gpio2 unnamed-gpio-in 29 1` after boot:
+
+```bash
+cd <SDK>/example/rt_device/gpio/project
+scons --board=sf32lb58-lcd_n16r32n1_qspi_hcpu -j8
+```
+
+Serial shows `Start gpio rtt demo!`, then after the injection:
+
+```
+Interrupt occurred!
+Pin_Out 124 has been toggle, value = 0
+Pin_In 125, value = 1
+```
+
+The `Pin_Out` value is whichever toggle the one-second loop is at; the interrupt
+and `Pin_In 125, value = 1` are the assertions. Override with `SIFLI_GPIO58_FW=`;
+pass `-` to skip.
 
 #### 57x EPD / 58x DSI — two more display paths
 
@@ -1117,7 +1142,7 @@ RGB565); the decompression channel is covered by `[8b]`'s blended frame.
 Each item above is a check in `notes/verify-sifli.sh`:
 
 ```bash
-bash notes/verify-sifli.sh                       # all 22 items, default firmware
+bash notes/verify-sifli.sh                       # all 23 items, default firmware
 SIFLI_VERIFY_SCOPE=no-firmware bash notes/verify-sifli.sh   # items 1-8c only
 SIFLI_REAL_FW=/path/to/main.elf bash notes/verify-sifli.sh   # different firmware
 SIFLI_REAL_FW=- bash notes/verify-sifli.sh       # skip item 9
@@ -1127,7 +1152,7 @@ SIFLI_REAL_FW=- bash notes/verify-sifli.sh       # skip item 9
 the ten items that need no SDK. That is what lets CI check the artifact the
 same job just built; a local run still points `SIFLI_QEMU_BUILD` at
 `~/build-sifli`, as the Do-not above requires. The subset is not a substitute
-for the full run — items 9–19 are the acceptance items.
+for the full run — items 9–20 are the acceptance items.
 
 `SIFLI_VERIFY_BINARIES` (default `qemu-system-arm qemu-system-aarch64`) lists
 the binaries items 1 and 2 look for. The distributable carries only the 32-bit
@@ -1161,20 +1186,21 @@ with `SIFLI_EPIC57_FW=` / `SIFLI_EPIC58_FW=`; items 17 and 18 need the 57x EPD
 and 58x DSI firmware, overridden with `SIFLI_EPD57_FW=` / `SIFLI_DSI58_FW=`;
 item 13 needs the two 56x tick firmware images, overridden with
 `SIFLI_TICK56_FW_HCLK=` / `SIFLI_TICK56_FW_REFCLK=`; item 14 (touch) needs the
-rt_driver firmware, overridden with `SIFLI_RTDRV_FW=`. Item 19 needs the four
-lvgl/watch firmware images, overridden with `SIFLI_WATCH52_FW` / `...56...` /
-`...57...` / `...58...` (52x's two flash2 images sit next to the main firmware;
+rt_driver firmware, overridden with `SIFLI_RTDRV_FW=`; item 20 (GPIO2) needs
+the 58x `example/rt_device/gpio` firmware, overridden with `SIFLI_GPIO58_FW=`.
+Item 19 needs the four lvgl/watch firmware images, overridden with
+`SIFLI_WATCH52_FW` / `...56...` / `...57...` / `...58...` (52x's two flash2 images sit next to the main firmware;
 58x also needs the same build's `acpu/output/acpu.bin`, separately overridable
 with `SIFLI_WATCH58_ACPU_FW=`). A missing firmware or tool SKIPs the whole item
 rather than pretending success; `[19]` is the only item that SKIPs per series.
 
 `verify-sifli.sh` is the umbrella: items 1–8c are model and build checks, items
-9–19 are real-board firmware. Two more scripts specialise, with the same
+9–20 are real-board firmware. Two more scripts specialise, with the same
 convention (exit 0 when all pass; missing assets `[SKIP]` is not a failure):
 
 | Script | Sections | What it covers |
 |---|---|---|
-| `notes/qtest-sifli.sh` | 374 | writes registers with human-chosen values and checks the model's **read/write paths**. Needs no SDK and runs in CI |
+| `notes/qtest-sifli.sh` | 443 | writes registers with human-chosen values and checks the model's **read/write paths**. Needs no SDK and runs in CI |
 | `notes/realboard/run.sh` | 3 scenarios | real-board firmware, checking that **the registers the HAL computes itself** are right. See §2② |
 
 ```bash
@@ -1184,9 +1210,9 @@ bash notes/realboard/run.sh
 ```
 
 `qtest-sifli.sh` groups by machine: `52x` (including the cross-series EPIC
-comparison), `56x`, `57x`, `58x`, `all` (default). Per-series counts are 52x 201,
-56x 81, 57x 32, 58x 68; the 52x/56x counts include the eight cross-series
-comparison items, which `all` runs only once, totalling 374. An unrecognised
+comparison), `56x`, `57x`, `58x`, `all` (default). Per-series counts are 52x 221,
+56x 102, 57x 42, 58x 86; the 52x/56x counts include the eight cross-series
+comparison items, which `all` runs only once, totalling 443. An unrecognised
 argument exits 2.
 
 The full qtest suite takes about 5 seconds. QEMU's qtest session ignores `quit`:
@@ -1196,8 +1222,8 @@ reply per command sent", and once all replies are in it SIGKILLs the process
 `SIFLI_QTEST_TOOL_TIMEOUT` (default 1/30 seconds) are only the backstop for a
 hung model; do not change them back to 30/90 seconds.
 
-Twenty-two checks, exit code 0 when all pass, directly usable in CI. Ten need
-nothing but the build; the other twelve need SDK-built firmware. That line is
+Twenty-three checks, exit code 0 when all pass, directly usable in CI. Ten need
+nothing but the build; the other thirteen need SDK-built firmware. That line is
 what `SIFLI_VERIFY_SCOPE` selects between (§3).
 
 **Items 1–8c — no firmware:**
@@ -1205,7 +1231,7 @@ what `SIFLI_VERIFY_SCOPE` selects between (§3).
 | # | Check | Nature |
 |---|---|---|
 | 1 | the configured binaries are built and each `--version` first line is exactly `QEMU emulator version <VERSION> (sifli-qemu-<SIFLI_VERSION>)` (`SIFLI_VERIFY_BINARIES`, both by default); both build scripts also refuse a blank `SIFLI_VERSION`, run from a scratch copy | |
-| 2 | `-M help` shows sf32lb52x, sf32lb56x, sf32lb57x and sf32lb58x in every configured binary; 56x rejects `flash-base=0x10000000`; 52x rejects a flash outside MPI1 combined with `mpi1-psram=off`, flash pushing into MPI1, the SBUS alias pushing into PSRAM, and a base outside PSRAM's CBUS view, and verifies MPI2 NOR and MPI1 PSRAM mapping together; 57x rejects a `flash-base` pushing into either PSRAM; 58x rejects an `exec-base` outside PSRAM1 and a flash overlapping either PSRAM view, verifies `-kernel` reads the same data through both views, and pins I2C4's IRQ=115 against the SDK | |
+| 2 | `-M help` shows sf32lb52x, sf32lb56x, sf32lb57x and sf32lb58x in every configured binary; 56x rejects `flash-base=0x10000000`; 52x rejects a flash outside MPI1 combined with `mpi1-psram=off`, flash pushing into MPI1, the SBUS alias pushing into PSRAM, and a base outside PSRAM's CBUS view, and verifies MPI2 NOR and MPI1 PSRAM mapping together; 57x rejects a `flash-base` pushing into either PSRAM; 58x rejects an `exec-base` outside PSRAM1 and a flash overlapping either PSRAM view, verifies `-kernel` reads the same data through both views, and pins I2C4's IRQ=115 and each series' GPIO2 base/IRQ (and 57x's absence of GPIO2) against the SDK | |
 | 3 | checkpatch 0 errors 0 warnings | |
 | 4 | working tree line endings are LF (not CRLF) | |
 | 5 | every commit in `SIFLI_VERIFY_BASE..SIFLI_VERIFY_HEAD` carries a `Signed-off-by` matching its author (the head commit alone when no base is given) | |
@@ -1215,7 +1241,7 @@ what `SIFLI_VERIFY_SCOPE` selects between (§3).
 | 8b | 56x/58x compressed layers (LAYER0_DECOMP) decode to the right colours | structural |
 | 8c | 58x ACPU starts from RAM6; EPIC, EZIP and mailbox interrupts enter its NVIC | structural |
 
-**Items 9–19 — SDK firmware:**
+**Items 9–20 — SDK firmware:**
 
 | # | Check | Nature |
 |---|---|---|
@@ -1231,6 +1257,7 @@ what `SIFLI_VERIFY_SCOPE` selects between (§3).
 | **17** | **57x EPD firmware: TCON geometry, L8 greys and one-tick-late EOF reach the screen** | **true acceptance** |
 | **18** | **58x DSI firmware: DSI PHY comes up, DPI_IF_CONF4 geometry and frames reach the screen** | **true acceptance** |
 | **19** | **lvgl/watch on all four series: serial reaches `Trans-anim finish`, dimensions, non-black pixels and sample points match** | **true acceptance** |
+| 20 | gpio example on 58x: an injected PB29 reports through **GPIO2 -> ISR_EXT -> NVIC 35 -> ISR** | result correctness |
 
 **Item 9 is the key one.** Items 6–8 cannot reach the HAL: 6 and 7 only read a
 few registers and **still pass with a wrong model** — the DWT mapping bug in
@@ -1280,6 +1307,17 @@ match; both mailbox directions go through the real NVIC, not just
 `ICSR.ISRPENDING`. Both cores are loaded directly with `-device loader`, with no
 bootloader; this path uses `-accel tcg`, because the CPU must really execute
 instructions.
+
+**Item 20 pins the GPIO2 `_EXT` path with real firmware.** qtest `[24]` checks
+each series' last GPIO1 bank and GPIO2 registers, and that the NVIC input line
+for the series' IRQ number rises and falls; item 2 compares the GPIO2 base/IRQ
+macros with the SDK. None of that executes the HAL's handler. `example/rt_device/gpio` on the 58x board puts a
+rising/falling interrupt on Pin_In 125 (PB29) and toggles Pin_Out 124 (PB28);
+item 20 waits for `Start gpio rtt demo!`, injects PB29 high through qtest's
+`set_irq_in`, and asserts `Interrupt occurred!` and `Pin_In 125, value = 1`. On
+HCPU `HAL_GPIO_Init()` writes `IESR_EXT` and `HAL_GPIO_EXTI_IRQHandler()`
+checks and clears `ISR_EXT`, so an unmodelled `_EXT` pair, a wrong IRQ 35 or a
+missing GPIO2 mapping all silence those lines.
 
 **Item 14 covers the last hop qtest cannot reach.** The second half of the touch
 chain is GPIO1's output line → NVIC line 84 → the CPU taking the exception.
@@ -1641,7 +1679,7 @@ former those three items SKIP, which would let the structural pixel checks
 disappear silently.
 
 The step also asserts the scope boundary itself: the log must contain `[8c]`
-and the `[9]-[19] skipped` line, and must not contain `[19]`. Every firmware
+and the `[9]-[20] skipped` line, and must not contain `[20]`. Every firmware
 item SKIPs on a runner without the SDK, so without those markers a moved `fi`
 or an inverted condition would still exit 0.
 
@@ -1650,7 +1688,7 @@ the `verify-sifli.sh | tee` pipeline report the script's exit status. Under the
 implicit `bash -e` the pipeline reported `tee`'s status, so a failing item left
 the job green.
 
-Items 9–19 and `notes/realboard/run.sh` are **not** in CI: they need the SDK,
+Items 9–20 and `notes/realboard/run.sh` are **not** in CI: they need the SDK,
 the four boards' firmware images and several minutes per item, none of which
 belongs on a hosted runner. They are run locally before a release and are what
 the acceptance decision rests on. macOS and Windows run no model test at all —

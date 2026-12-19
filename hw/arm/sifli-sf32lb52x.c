@@ -561,14 +561,9 @@ static void sifli_sf32lb52x_init(MachineState *machine)
     }
 
     /*
-     * GPIO1 only. It carries the pins this board's reference firmware acts
-     * on -- the panel and touch resets, and the touch controller's interrupt
-     * line -- and its interrupt registers are the plain ones.
-     *
-     * GPIO2 is a different block in the same shape: on the HCPU its
-     * interrupts arrive through the _EXT registers, which is how the other
-     * core raises one on this, and nothing here needs that yet. Leaving it
-     * unmodelled is what it has always been: reads return zero.
+     * Both GPIO groups: GPIO1 with its two banks (PA00-PA44) carries the
+     * touch interrupt line; GPIO2 has one bank (PB00-PB03) and no 52x
+     * reference firmware uses it yet. Each has its own NVIC line.
      */
     {
         DeviceState *gpio = qdev_new(TYPE_SIFLI_GPIO);
@@ -579,6 +574,14 @@ static void sifli_sf32lb52x_init(MachineState *machine)
         sysbus_mmio_map(SYS_BUS_DEVICE(gpio), 0, SF32LB52X_GPIO1_BASE);
         sysbus_connect_irq(SYS_BUS_DEVICE(gpio), 0,
                            qdev_get_gpio_in(armv7m, SF32LB52X_IRQ_GPIO1));
+
+        gpio = qdev_new(TYPE_SIFLI_GPIO);
+        qdev_prop_set_uint32(gpio, "num-banks", 1);
+        object_property_add_child(OBJECT(machine), "gpio2", OBJECT(gpio));
+        sysbus_realize_and_unref(SYS_BUS_DEVICE(gpio), &error_fatal);
+        sysbus_mmio_map(SYS_BUS_DEVICE(gpio), 0, SF32LB52X_GPIO2_BASE);
+        sysbus_connect_irq(SYS_BUS_DEVICE(gpio), 0,
+                           qdev_get_gpio_in(armv7m, SF32LB52X_IRQ_GPIO2));
     }
 
     /*

@@ -184,7 +184,7 @@ jobs:
       # is registered. notes/verify-sifli.sh's no-firmware scope runs the model
       # checks: qtest write paths (item 7), the screendump pixel checks (8/8b),
       # the 58x ACPU boot (8c), and the DCO range across the PR's commits (5).
-      # Items 9-19 need SDK-built firmware and are not run here.
+      # Items 9-20 need SDK-built firmware and are not run here.
       #
       # The distributable carries only qemu-system-arm, so that is the one
       # binary items 1-2 may look for. Linux only: model behaviour does not
@@ -210,8 +210,8 @@ jobs:
           # because every firmware item SKIPs without the SDK; these markers
           # make the boundary itself fail the step.
           grep -q '^\[8c\]' "$log"
-          grep -q '^\[9\]-\[19\] skipped' "$log"
-          ! grep -q '^\[19\] real-board firmware' "$log"
+          grep -q '^\[9\]-\[20\] skipped' "$log"
+          ! grep -q '^\[20\] real-board firmware' "$log"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7

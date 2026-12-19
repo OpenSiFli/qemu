@@ -562,11 +562,8 @@ static void sifli_sf32lb57x_init(MachineState *machine)
     }
 
     /*
-     * GPIO1 only, as on the other series. It carries the pins a board's
-     * reference firmware acts on -- panel and touch resets, interrupt lines
-     * -- and its interrupt registers are the plain ones. GPIO2 is a different
-     * block in the same shape; leaving it unmodelled is what it has always
-     * been, and reads return zero.
+     * GPIO1 only: 57x has no GPIO2 module (GPIO2_BASE is 0 in the SDK
+     * register.h and there is no gpio2.h). GPIO1 has two banks, PA00-PA57.
      */
     {
         DeviceState *gpio = qdev_new(TYPE_SIFLI_GPIO);

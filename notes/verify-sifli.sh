@@ -10,7 +10,7 @@
 # Environment overrides:
 #   SIFLI_QEMU_SRC    source tree (defaults to the repository holding this script)
 #   SIFLI_QEMU_BUILD  build directory (defaults to ~/build-sifli)
-#   SIFLI_VERIFY_SCOPE     all (default) or no-firmware, which skips items 9-19
+#   SIFLI_VERIFY_SCOPE     all (default) or no-firmware, which skips items 9-20
 #   SIFLI_VERIFY_BINARIES  binaries items 1-2 expect
 #                          (default: qemu-system-arm qemu-system-aarch64)
 #   SIFLI_VERSION      fork version item 1 expects in --version (default: the
@@ -30,6 +30,7 @@
 #   SIFLI_DSI58_FW    58x DSI example firmware; pass "-" to skip that item
 #   SIFLI_ARM_NM      arm-none-eabi-nm (reads buffer2's address from the firmware)
 #   SIFLI_RTDRV_FW    rt_driver example firmware (touch chain); pass "-" to skip
+#   SIFLI_GPIO58_FW   58x gpio example firmware (GPIO2 chain); pass "-" to skip
 #   SIFLI_WATCH52_FW  52x lvgl/watch firmware (main.app.bin); "-" skips the series
 #   SIFLI_WATCH56_FW  56x lvgl/watch firmware (output/main.bin); "-" skips it
 #   SIFLI_WATCH57_FW  57x lvgl/watch firmware (main.elf); "-" skips the series
@@ -343,6 +344,58 @@ if [ -f "$sdk_reg" ] && [ -f "$model_hdr" ]; then
     fi
 else
     skip "no SDK register.h or model header; skipping the 58x I2C4 IRQ comparison"
+fi
+
+# GPIO2 sits at a different base per series and has its own NVIC line; compare
+# each machine header with the SDK's register.h. 57x has no GPIO2 module at
+# all (GPIO2_BASE is 0 and there is no gpio2.h). A missing SDK skips the block,
+# but once the SDK is there a missing header for any one series is a failure,
+# not a silent skip.
+sdk_have=0
+for s in 52x 56x 57x 58x; do
+    [ -f "$HOME/code/sifli-sdk/drivers/cmsis/sf32lb$s/register.h" ] && sdk_have=1
+done
+if [ "$sdk_have" -eq 0 ]; then
+    skip "no SDK register.h; skipping the GPIO2 comparison"
+else
+    gpio_bad=""
+    for s in 52x 56x 58x; do
+        S=$(echo "$s" | tr 'a-z' 'A-Z')
+        sdk_reg=$HOME/code/sifli-sdk/drivers/cmsis/sf32lb$s/register.h
+        model_hdr=$SRC/include/hw/arm/sf32lb$s.h
+        if [ ! -f "$sdk_reg" ] || [ ! -f "$model_hdr" ]; then
+            gpio_bad="$gpio_bad; $s SDK register.h or model header is missing"
+            continue
+        fi
+        sdk_base=$(grep -m1 '^#define GPIO2_BASE' "$sdk_reg" | awk '{print $3}')
+        model_base=$(grep -m1 "SF32LB${S}_GPIO2_BASE" "$model_hdr" \
+                     | awk '{print $NF}' | sed 's/ULL$//')
+        sdk_irq=$(grep -m1 'GPIO2_IRQn' "$sdk_reg" \
+                  | sed -n 's/.*= *\([0-9]\+\).*/\1/p')
+        model_irq=$(grep -m1 "SF32LB${S}_IRQ_GPIO2" "$model_hdr" | awk '{print $NF}')
+        if [ -n "$sdk_base" ] && [ -n "$model_base" ] && \
+           [ $((sdk_base)) -eq $((model_base)) ] && \
+           [ -n "$sdk_irq" ] && [ "$sdk_irq" = "$model_irq" ]; then
+            pass "${s} GPIO2 base ${model_base} and IRQ ${model_irq}, matching the SDK register.h"
+        else
+            gpio_bad="$gpio_bad; $s model ${model_base:-?}/IRQ ${model_irq:-?}, SDK ${sdk_base:-?}/IRQ ${sdk_irq:-?}"
+        fi
+    done
+    sdk_reg=$HOME/code/sifli-sdk/drivers/cmsis/sf32lb57x/register.h
+    sdk_gpio2=$HOME/code/sifli-sdk/drivers/cmsis/sf32lb57x/gpio2.h
+    model_hdr=$SRC/include/hw/arm/sf32lb57x.h
+    if [ ! -f "$sdk_reg" ] || [ ! -f "$model_hdr" ]; then
+        gpio_bad="$gpio_bad; 57x SDK register.h or model header is missing"
+    elif [ ! -f "$sdk_gpio2" ] && \
+         grep -q '^#define GPIO2_BASE *0x00000000' "$sdk_reg" && \
+         ! grep -q 'SF32LB57X_GPIO2' "$model_hdr"; then
+        pass "57x has no GPIO2 module (SDK GPIO2_BASE=0, no gpio2.h; model has no gpio2)"
+    else
+        gpio_bad="$gpio_bad; 57x has a GPIO2 module in the SDK or model header"
+    fi
+    if [ -n "$gpio_bad" ]; then
+        fail "GPIO2 header mismatch:$gpio_bad"
+    fi
 fi
 
 # 57x: flash is MPI3 (0x14000000), and PSRAM sits on both MPI1 and MPI2. A
@@ -1210,7 +1263,7 @@ fi
 echo
 
 if [ "$SCOPE" != "all" ]; then
-    echo "[9]-[19] skipped: SIFLI_VERIFY_SCOPE=$SCOPE"
+    echo "[9]-[20] skipped: SIFLI_VERIFY_SCOPE=$SCOPE"
     echo
 else
 # ------------------------------------------------------- 9. real-board firmware
@@ -2476,6 +2529,81 @@ else
                         '350,120,115,117,115,mid grey icon' \
                         '186,198,255,255,255,white large text' \
                         '222,234,255,255,255,white large text (lower)'
+    fi
+fi
+echo
+
+# ----------------------------- 20. real-board firmware: GPIO2 input interrupt
+# GPIO2 is the only path where HCPU's _EXT interrupt registers and a second
+# NVIC line run real firmware: on HCPU IS_CURRENT_SYS_GPIO() is GPIO1, so HAL
+# writes IESR_EXT for GPIO2 and HAL_GPIO_EXTI_IRQHandler() checks/clears
+# ISR_EXT. example/rt_device/gpio on the 58x board uses Pin_Out 124 (PB28) and
+# Pin_In 125 (PB29): it sets PB29 as an input with a rising/falling interrupt
+# and toggles PB28 every second. The board wires the two with a jumper; here
+# qtest's set_irq_in drives PB29 high. Serial must show "Interrupt occurred!"
+# and "Pin_In 125, value = 1" -- a wrong IRQ, an unmodelled ISR_EXT/IER_EXT or
+# a missing gpio2 mapping all leave it silent.
+#
+# Build:
+#   cd <SDK>/example/rt_device/gpio/project
+#   scons --board=sf32lb58-lcd_n16r32n1_qspi_hcpu -j8
+echo "[20] real-board firmware (sf32lb58-lcd_n16r32n1_qspi gpio: GPIO2 PB29 -> NVIC 35 -> ISR)"
+GPIO58_FW=${SIFLI_GPIO58_FW:-$HOME/code/sifli-sdk/example/rt_device/gpio/project/build_sf32lb58-lcd_n16r32n1_qspi_hcpu/main.elf}
+if [ "$GPIO58_FW" = "-" ]; then
+    skip "skipped on request"
+elif [ ! -f "$GPIO58_FW" ]; then
+    skip "firmware is missing; build it with scons first: $GPIO58_FW"
+else
+    ser=$(mktemp)
+    qout=$(mktemp)
+    fifo=$(mktemp -u)
+    mkfifo "$fifo"
+    exec 3<>"$fifo"
+
+    timeout 60 "$BUILD/qemu-system-arm" -M sf32lb58x \
+        -display none -serial "file:$ser" -monitor none -qtest stdio \
+        -kernel "$GPIO58_FW" < "$fifo" > "$qout" 2>&1 &
+    qpid=$!
+
+    seen=0
+    for _ in $(seq 1 600); do
+        if grep -q 'Start gpio rtt demo!' "$ser" 2>/dev/null; then
+            seen=1
+            break
+        fi
+        kill -0 "$qpid" 2>/dev/null || break
+        sleep 0.1
+    done
+
+    # "Start gpio rtt demo!" is printed before gpio_init(); give attach and
+    # interrupt enable time to run before the edge, or it is lost.
+    if [ "$seen" -eq 1 ]; then
+        sleep 1
+        printf 'set_irq_in /machine/gpio2 unnamed-gpio-in 29 1\n' >&3
+        for _ in $(seq 1 100); do
+            grep -q 'Pin_In 125, value = 1' "$ser" 2>/dev/null && break
+            kill -0 "$qpid" 2>/dev/null || break
+            sleep 0.1
+        done
+    fi
+
+    kill "$qpid" 2>/dev/null
+    wait "$qpid" 2>/dev/null
+    exec 3>&-
+    rm -f "$fifo"
+
+    out=$(sed 's/\x1b\[[0-9;]*m//g' "$ser")
+    rm -f "$ser" "$qout"
+
+    if [ "$seen" -ne 1 ]; then
+        fail "never saw 'Start gpio rtt demo!'; the firmware did not reach main(). Last serial lines:"
+        echo "$out" | tail -6 | sed 's/^/         /'
+    elif echo "$out" | grep -q 'Interrupt occurred!' && \
+         echo "$out" | grep -q 'Pin_In 125, value = 1'; then
+        pass "injected PB29 went GPIO2 -> ISR_EXT -> NVIC 35 -> ISR and read back 1"
+    else
+        fail "PB29 injected high but no interrupt/readback (wanted 'Interrupt occurred!' and 'Pin_In 125, value = 1'). Last serial lines:"
+        echo "$out" | tail -6 | sed 's/^/         /'
     fi
 fi
 echo

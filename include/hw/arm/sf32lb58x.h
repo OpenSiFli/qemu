@@ -290,6 +290,7 @@ extern const unsigned sf32lb58x_num_i2cs;
 #define SF32LB58X_IRQ_EXTDMA        77
 #define SF32LB58X_IRQ_DSIHOST       83
 #define SF32LB58X_IRQ_GPIO1         84
+#define SF32LB58X_IRQ_GPIO2         35
 #define SF32LB58X_IRQ_MPI1          85
 #define SF32LB58X_IRQ_MPI2          86
 #define SF32LB58X_IRQ_MPI3          87
@@ -305,7 +306,7 @@ extern const unsigned sf32lb58x_num_i2cs;
 /*
  * Numbers that differ between series (check before use on another series):
  *   LPTIM2: 52x/57x = 47, 56x/58x = 42
- *   GPIO2 : 52x/57x = 20, 56x/58x = 35
+ *   GPIO2 : 52x = 20, 56x/58x = 35 (no GPIO2 module on 57x)
  *   GPADC : 52x/57x = 65, 56x/58x = 28
  */
 

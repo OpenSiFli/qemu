@@ -1607,8 +1607,8 @@ injected is read back, not its mirror image.
 
 ### 10.3 GPIO: write one register to set, another to clear, read a third
 
-One bank is `0x80` bytes with 32 pins. GPIO1's two banks sit at `0x500a0000` and
-`0x500a0080`.
+One bank is `0x80` bytes with 32 pins. On 52x, GPIO1's two banks sit at
+`0x500a0000` and `0x500a0080`; the other series are below.
 
 The HAL almost never writes `DIR`/`DOR` directly. It writes **aliases**:
 `DOESR`/`DOECR` for output enable, `IESR`/`IECR` for interrupt enable,
@@ -1624,9 +1624,36 @@ all of them drops it.
 A pin's readback level is `(dor & doer) | (in & ~doer)` — a pin configured as
 output reads back the level it drives, not the external one.
 
-Only GPIO1 is implemented, and only its two banks: GPIO2's interrupt goes
-through the `_EXT` register set on HCPU (the other core uses it to interrupt this
-one) and is not needed yet.
+**Which banks exist is per series.** GPIO1 sits at HPSYS `0x500a_0000` (52x,
+57x) or `0x4008_0000` (56x, 58x); GPIO2 at LPSYS `0x4008_0000` (52x) or
+`0x5008_0000` (56x, 58x). The register structs (`drivers/cmsis/<series>/gpio1.h`
+and `gpio2.h`) and the pinmux headers give the banks the hardware has; the
+shared `GPIO1_PIN_NUM = 96` / `GPIO2_PIN_NUM = 64` macros overstate 52x and 57x,
+so the machine passes the per-series bank count:
+
+| Series | GPIO1 | GPIO2 | IRQ (GPIO1 / GPIO2) |
+| --- | --- | --- | --- |
+| 52x | 2 banks, PA00-PA44 | 1 bank, PB00-PB03 | 84 / 20 |
+| 56x | 3 banks, PA00-PA78 | 2 banks, PB00-PB36 | 84 / 35 |
+| 57x | 2 banks, PA00-PA57 | absent (`GPIO2_BASE` is 0, no `gpio2.h`) | 84 / - |
+| 58x | 3 banks, PA00-PA93 | 2 banks, PB00-PB59 | 84 / 35 |
+
+**Pin numbering and injection.** A pin is a QOM GPIO input line named
+`unnamed-gpio-in` with index = the device's local pin (0..32*num-banks-1), driven
+from outside with qtest `set_irq_in /machine/gpio1 unnamed-gpio-in <n> <level>`
+and `/machine/gpio2` likewise. The SDK's `rt_pin` numbers map 0..95 to GPIO1 pin
+n and 96..159 to GPIO2 pin n-96 (`drv_gpio.h` `GET_GPIOx_PIN`), so a board key
+at `BSP_KEY1_PIN=128` is GPIO2 line 32. The model stores only the driven level:
+pull-up/pull-down is pinmux and is not modelled (§10.4), so an active-low input
+rests at 0 until the test drives its idle level high.
+
+**GPIO2 interrupts go through `_EXT` on HCPU.** `IS_CURRENT_SYS_GPIO()` is
+`hwp_gpio1` on HCPU, so `HAL_GPIO_Init()` writes `IESR_EXT` for a GPIO2 pin and
+`HAL_GPIO_EXTI_IRQHandler()` asserts and clears `ISR_EXT`; the line is the
+series' `GPIO2_IRQn`. The model latches an edge into `ISR` where `IER` is set
+and into `ISR_EXT` where `IER_EXT` is set, and raises the device's line while
+`(ISR & IER) | (ISR_EXT & IER_EXT)` is non-zero. GPIO1 keeps the plain `ISR`/
+`IER` path.
 
 ### 10.4 Board wiring and verification
 
@@ -1723,6 +1750,21 @@ waits on the interrupt via `rt_device_set_rx_indicate` + `rt_sem_take`), injects
 one press from the monitor, and asserts that the serial log shows
 `Touch down [120,200]`. A wrong IRQ number, a broken `sysbus_connect_irq`, or a
 GPIO `qemu_set_irq` that does not drive would all make that line disappear.
+
+**GPIO banks and GPIO2** (§10.3) are verified in three places.
+`qtest-sifli.sh`'s GPIO item drives each series' last GPIO1 bank and, where it
+exists, GPIO2 through `set_irq_in`, checking DIR readback, edge latching into
+`ISR` (GPIO1) or `ISR_EXT` (GPIO2), and, with the NVIC's input lines
+intercepted, the line rising and falling at the series' IRQ number (84 for
+GPIO1, 20/35 for GPIO2); 57x has no GPIO2, so only its GPIO1 is probed.
+`verify-sifli.sh` item [2] compares the machine headers' GPIO2 base and IRQ
+macros with the SDK `register.h`. Its item [20] runs
+`example/rt_device/gpio` on the 58x acceptance board (its `Pin_In` 125 is PB29,
+`Pin_Out` 124 is PB28): the firmware attaches a rising/falling interrupt to PB29
+and toggles PB28, qtest injects PB29 high after `Start gpio rtt demo!`, and the
+serial must show `Interrupt occurred!` and `Pin_In 125, value = 1` — proving
+GPIO2 pin → `ISR_EXT` → NVIC 35 → CPU. 52x's GPIO2 (IRQ 20, PB00-PB03) has no
+SDK example that uses it; its header comparison and qtest line check stand in.
 
 ### 10.5 The shared half, and the half that makes the mouse click
 
@@ -2390,9 +2432,8 @@ the result in `buffer0`, which can be captured and compared pixel by pixel
 comment says "no rotation and scaling"), so what they verify is really EZIP
 decoding.
 
-**GPIO2 has no model.** Only GPIO1 exists (§10.3), because the board's touch
-interrupt pin is on it. GPIO2's interrupt goes through a separate `_EXT` register
-set on HCPU and reads 0 — not needed yet.
+**GPIO pull resistors are not modelled.** A pin reads back only what was
+injected on its line; the PAD pull-up/pull-down has no effect (§10.3).
 
 **56x/58x ramless partial refresh is not done.**
 `sifli_lcdc_render_layer()` blits the whole screen, covering only the
@@ -2409,6 +2450,11 @@ data windows.
 
 ### 14.2 Modelled, but no real-board evidence yet
 
+- **52x GPIO2 and the 56x GPIO2 interrupt line have no real-board firmware
+  evidence.** The 58x `example/rt_device/gpio` run (§10.4) pins the GPIO2
+  `_EXT` → NVIC path; 52x's PB00-PB03 (IRQ 20) and 56x's GPIO2 (LPSYS
+  `0x5008_0000`, IRQ 35) are covered by the SDK header comparison and qtest
+  only.
 - **`ezipa_dec` (the EZIP animation middleware) and LVGL's two GPU backends have
   not run on the model.** The only real-board evidence so far is
   `example/hal_example`'s `example_ezip` (how to run it is in the `example_ezip`
@@ -2572,6 +2618,7 @@ or shows — do not model it.
 | tick clock | SEL_TICK/TICKDIV, 800 kHz | LPTIM/2, 16384 Hz | SEL_TICK/TICKDIV, 800 kHz | LPTIM/2, 16384 Hz |
 | EPIC | 4-bit FORMAT; L0 + VL | 3-bit FORMAT; L0/L1/L2/VL | third layout; L2 matrix | 56x decode + 58x offsets |
 | LCDC | 52x offsets | 52x offsets; H mirror via `CANVAS_BG` | block +0x10; ACTIVE bit29, WIDTH 15 | 52x offsets |
+| GPIO | GPIO1 2 banks (PA00-PA44); GPIO2 1 bank (PB00-PB03), IRQ 20 | GPIO1 3 banks (PA00-PA78); GPIO2 2 banks (PB00-PB36), IRQ 35 | GPIO1 2 banks (PA00-PA57); no GPIO2 | GPIO1 3 banks (PA00-PA93); GPIO2 2 banks (PB00-PB59), IRQ 35 |
 | display | QSPI panel | ramless RGB; QSPI | QSPI CO5300; EPD | ramless RGB; QSPI; DSI |
 | DMA / I2C | DMAC1/2; I2C1-4 | DMAC1/2; I2C1-4; USART1-6 | DMAC1/2; I2C1-4 | DMAC1/2/3; I2C1-7 |
 | secondary cores | LCPU (not modelled) | LCPU (not modelled) | ACPU + LCPU (not modelled) | ACPU (modelled) + LCPU (not modelled) |

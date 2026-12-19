@@ -38,7 +38,8 @@ static void sifli_gpio_update_irq(SifliGpioState *s)
     unsigned i;
 
     for (i = 0; i < s->num_banks; i++) {
-        if (s->bank[i].isr & s->bank[i].ier) {
+        if ((s->bank[i].isr & s->bank[i].ier) ||
+            (s->bank[i].isr_ext & s->bank[i].ier_ext)) {
             qemu_set_irq(s->irq, 1);
             return;
         }
@@ -49,7 +50,8 @@ static void sifli_gpio_update_irq(SifliGpioState *s)
 
 /*
  * Latch a status bit for every pin among @moved whose new level is one the
- * bank was configured for.
+ * bank was configured for, in whichever of the two enable sets (IER, IER_EXT)
+ * arms it.
  *
  * Only edge triggering is modelled. Nothing on this board asks for a level
  * interrupt, and supporting one would mean re-running this whenever ITR, IPHR
@@ -59,13 +61,17 @@ static void sifli_gpio_detect_edges(SifliGpioState *s, unsigned bank,
                                     uint32_t moved, uint32_t level)
 {
     SifliGpioBank *b = &s->bank[bank];
+    uint32_t hit;
 
-    if (!(b->ier & moved) || !(b->itr & moved)) {
+    moved &= b->itr;
+    hit = moved & ((level & b->iphr) | (~level & b->iplr));
+    if (!hit) {
         return;
     }
 
-    if ((level & moved & b->iphr) || (~level & moved & b->iplr)) {
-        b->isr |= moved;
+    b->isr |= hit & b->ier;
+    b->isr_ext |= hit & b->ier_ext;
+    if (hit & (b->ier | b->ier_ext)) {
         sifli_gpio_update_irq(s);
     }
 }
@@ -184,12 +190,15 @@ static void sifli_gpio_write_reg(SifliGpioState *s, unsigned bank,
         return;
     case SIFLI_GPIO_IESR_EXT:
         b->ier_ext |= v;
+        sifli_gpio_update_irq(s);
         return;
     case SIFLI_GPIO_IECR_EXT:
         b->ier_ext &= ~v;
+        sifli_gpio_update_irq(s);
         return;
     case SIFLI_GPIO_ISR_EXT:
         b->isr_ext &= ~v;
+        sifli_gpio_update_irq(s);
         return;
     case SIFLI_GPIO_OEMR:
         b->oemr = (b->oemr & ~field) | (v & field);
@@ -299,7 +308,6 @@ static void sifli_gpio_instance_init(Object *obj)
 }
 
 static const Property sifli_gpio_properties[] = {
-    /* GPIO1 has PA00-PA63 in two banks; GPIO2 has only PB00-PB31. */
     DEFINE_PROP_UINT32("num-banks", SifliGpioState, num_banks, 1),
 };
 

@@ -257,7 +257,7 @@ extern const unsigned sf32lb57x_num_i2cs;
 /*
  * Numbers that differ between series (check before use on another series):
  *   LPTIM2: 52x/57x = 47, 56x/58x = 42
- *   GPIO2 : 52x/57x = 20, 56x/58x = 35
+ *   GPIO2 : no module on 57x, 56x/58x = 35, 52x = 20
  *   GPADC : 52x/57x = 65, 56x/58x = 28
  */
 

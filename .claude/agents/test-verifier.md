@@ -137,8 +137,8 @@ back to static analysis.
 
 Which peripheral/function does the change land on, and who is watching it?
 
-- `notes/qtest-sifli.sh` (374 sections; write path through address_space)
-- `notes/verify-sifli.sh` (22 items; items 9-19 are the real-firmware
+- `notes/qtest-sifli.sh` (443 sections; write path through address_space)
+- `notes/verify-sifli.sh` (23 items; items 9-20 are the real-firmware
   acceptance)
 - `notes/realboard/` (registers captured from real firmware over gdbstub)
 
@@ -146,7 +146,7 @@ Behavior with no check is `[NO-COVERAGE]`.
 
 ### Are checks silently skipping
 
-**A skip is not a pass.** Items 9-19 of `notes/verify-sifli.sh` and items [9]
+**A skip is not a pass.** Items 9-20 of `notes/verify-sifli.sh` and items [9]
 [9b] [9d] [9e] of `notes/qtest-sifli.sh` SKIP when the SDK, firmware, or
 `ezip_linux` is missing. If the change touches EZIP or EPIC and those items were
 skipped on this machine, "all green" is fake. Check whether they were PASS or

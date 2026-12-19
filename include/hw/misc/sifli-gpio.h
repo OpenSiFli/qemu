@@ -1,10 +1,11 @@
 /*
  * SiFli SF32LB52x GPIO
  *
- * The block is a set of 32-pin register banks, one bank every 0x80 bytes:
- * GPIO1 covers PA00-PA63 in two banks, GPIO2 PB00-PB31 in one. Everything a
- * pin needs is in its own bank, so the model is the same code repeated per
- * bank rather than anything that knows about ports.
+ * The block is a set of 32-pin register banks, one bank every 0x80 bytes.
+ * A device instance is one GPIO group: GPIO1 (PA) has 2 banks on 52x/57x and
+ * 3 on 56x/58x, GPIO2 (PB) 1 on 52x and 2 on 56x/58x. Everything a pin needs
+ * is in its own bank, so the model is the same code repeated per bank rather
+ * than anything that knows about ports.
  *
  * The bank size is not sizeof(register struct): the register map has a
  * reserved gap between bank0 and bank1, and the SDK says so in as many words
@@ -24,7 +25,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(SifliGpioState, SIFLI_GPIO)
 
 #define SIFLI_GPIO_BANK_SIZE    0x80
 #define SIFLI_GPIO_PINS_PER_BANK 32
-#define SIFLI_GPIO_MAX_BANKS    2
+#define SIFLI_GPIO_MAX_BANKS    3
 
 /*
  * Offsets within a bank. The set and clear registers are write-1 strobes that
@@ -80,9 +81,10 @@ typedef struct SifliGpioBank {
     uint32_t isr;
 
     /*
-     * The second core's copies. On this SoC they are how the *other* core's
-     * GPIO2 raises an interrupt on this one; nothing here uses them, so they
-     * are stored and otherwise ignored.
+     * The second interrupt set. For GPIO2 on HCPU the plain IER/ISR pair
+     * belongs to the LCPU and HCPU's GPIO2_IRQn comes through IER_EXT/ISR_EXT,
+     * which is what HAL_GPIO_Init() and HAL_GPIO_EXTI_IRQHandler() use for
+     * GPIO2. Both sets feed this device's interrupt line.
      */
     uint32_t ier_ext;
     uint32_t isr_ext;
@@ -96,7 +98,7 @@ struct SifliGpioState {
     MemoryRegion mmio;
     qemu_irq irq;
 
-    /* Set from the machine; GPIO1 has two banks, GPIO2 one. */
+    /* Set from the machine; GPIO1 has two or three banks, GPIO2 one or two. */
     uint32_t num_banks;
 
     SifliGpioBank bank[SIFLI_GPIO_MAX_BANKS];

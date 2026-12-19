@@ -26,7 +26,8 @@
 # differently on 52x and 56x, so it starts two machines rather than the sf32lb52x run().
 #
 # [19]/[20] are 56x ramless frame completion and DPI frame entry; [57-*]/[58-*]
-# are the 57x and 58x checks.
+# are the 57x and 58x checks. [24] drives each series' last GPIO1 bank and
+# GPIO2 through set_irq_in and checks the latched status and the sysbus line.
 #
 # Checks are grouped by machine: qtest_52x / qtest_cross / qtest_56x / qtest_52x_ext /
 # qtest_57x / qtest_58x. qtest_cross is the 52x/56x EPIC contrast and runs when
@@ -183,6 +184,91 @@ rd() {
     local x
     x=$(echo "$vals" | sed -n "${1}p" | sed 's/^OK //')
     echo $(( ${x:-0} ))
+}
+
+hx() {
+    printf '0x%x' "$1"
+}
+
+# One GPIO probe through qtest. The pins are QOM input lines, so set_irq_in
+# drives them with no firmware. The NVIC's input line is intercepted (not the
+# GPIO's output) so IRQ raise/lower must carry the series' IRQ number, which
+# also pins the machine's sysbus_connect_irq target. GPIO1 on HCPU uses IER/ISR;
+# GPIO2 uses the _EXT pair (HAL_GPIO_Init writes IESR_EXT and
+# HAL_GPIO_EXTI_IRQHandler checks ISR_EXT), so ext selects which pair to arm
+# and clear.
+gpio_probe() {
+    local machine=$1 obj=$2 base=$3 banks=$4 pin=$5 ext=$6 irq=$7
+    local last=$(( base + 0x80 * (banks - 1) ))
+    local past=$(( base + 0x80 * banks ))
+    local bit=$(( 1 << (pin & 31) ))
+    local iesr=$(( ext ? 0x54 : 0x20 ))
+    local iecr=$(( ext ? 0x58 : 0x24 ))
+    local isr=$(( ext ? 0x5c : 0x4c ))
+
+    printf '%s\n' \
+        "irq_intercept_in /machine/armv7m" \
+        "set_irq_in /machine/$obj unnamed-gpio-in $pin 1" \
+        "readl $(hx $(( last + 0x00 )))" \
+        "set_irq_in /machine/$obj unnamed-gpio-in $pin 0" \
+        "readl $(hx $(( last + 0x00 )))" \
+        "writel $(hx $(( last + 0x2c ))) $(hx $bit)" \
+        "writel $(hx $(( last + 0x38 ))) $(hx $bit)" \
+        "writel $(hx $(( last + iesr ))) $(hx $bit)" \
+        "set_irq_in /machine/$obj unnamed-gpio-in $pin 1" \
+        "readl $(hx $(( last + isr )))" \
+        "writel $(hx $(( last + isr ))) $(hx $bit)" \
+        "readl $(hx $(( last + isr )))" \
+        "writel $(hx $(( last + 0x08 ))) $(hx $bit)" \
+        "readl $(hx $(( last + 0x04 )))" \
+        "writel $(hx $(( last + 0x0c ))) $(hx $bit)" \
+        "readl $(hx $(( last + 0x04 )))" \
+        "writel $(hx $(( last + iecr ))) $(hx $bit)" \
+        "set_irq_in /machine/$obj unnamed-gpio-in $pin 0" \
+        "set_irq_in /machine/$obj unnamed-gpio-in $pin 1" \
+        "readl $(hx $(( last + isr )))" \
+        "writel $(hx $(( past + 0x08 ))) $(hx $bit)" \
+        "readl $(hx $(( past + 0x04 )))" \
+      | qtest_run "$QTEST_TIMEOUT" "$machine" -display none -serial none \
+            -accel qtest
+}
+
+gpio_check() {
+    local out=$1 bit=$2 what=$3 irq=$4 seq
+    vals=$(echo "$out" | grep '^OK 0x')
+    i=0
+    check "$(hx $bit)" "$what: injected high reads back in DIR"
+    check 0x0 "$what: injected low reads back 0 in DIR"
+    check "$(hx $bit)" "$what: rising edge latches the status bit"
+    check 0x0 "$what: status write-1-to-clear"
+    check "$(hx $bit)" "$what: last bank DOR writes back"
+    check 0x0 "$what: DOCR clears the DOR bit"
+    check 0x0 "$what: a disabled pin latches no status bit"
+    # For a 3-bank group this address is past the region rather than inside
+    # num_banks, so it only checks that a fourth bank is not reachable.
+    check 0x0 "$what: a bank past num-banks is not writable"
+    seq=$(echo "$out" | grep '^IRQ ' | tr '\n' ' ')
+    if [ "$seq" = "IRQ raise $irq IRQ lower $irq " ]; then
+        printf '  [PASS] %-40s = raise then lower\n' "$what: NVIC line $irq"
+    else
+        printf '  [FAIL] %-40s expected raise $irq then lower $irq, got %s\n' \
+            "$what: NVIC line $irq" "${seq:-none}"
+        FAILED=$((FAILED + 1))
+    fi
+}
+
+qtest_gpio() {
+    local machine=$1 label=$2 g1=$3 b1=$4 p1=$5 irq1=$6
+    local g2=$7 b2=$8 p2=$9 irq2=${10} out
+
+    echo
+    echo "[24] GPIO ($label): last bank, input injection, edge latching"
+    out=$(gpio_probe "$machine" gpio1 "$g1" "$b1" "$p1" 0 "$irq1")
+    gpio_check "$out" $(( 1 << (p1 & 31) )) "$label GPIO1 bank$((b1 - 1))" "$irq1"
+    if [ -n "$g2" ]; then
+        out=$(gpio_probe "$machine" gpio2 "$g2" "$b2" "$p2" 1 "$irq2")
+        gpio_check "$out" $(( 1 << (p2 & 31) )) "$label GPIO2 bank$((b2 - 1))" "$irq2"
+    fi
 }
 
 # Each function below is one chip series' checks. All run by default; selecting a
@@ -2896,16 +2982,20 @@ case "$SERIES" in
     qtest_52x
     qtest_cross
     qtest_52x_ext
+    qtest_gpio sf32lb52x 52x 0x500a0000 2 44 84 0x40080000 1 3 20
     ;;
 56x)
     qtest_cross
     qtest_56x
+    qtest_gpio sf32lb56x 56x 0x40080000 3 78 84 0x50080000 2 36 35
     ;;
 57x)
     qtest_57x
+    qtest_gpio sf32lb57x 57x 0x500a0000 2 57 84 "" 0 0 0
     ;;
 58x)
     qtest_58x
+    qtest_gpio sf32lb58x 58x 0x40080000 3 93 84 0x50080000 2 59 35
     ;;
 all)
     qtest_52x
@@ -2914,6 +3004,10 @@ all)
     qtest_52x_ext
     qtest_57x
     qtest_58x
+    qtest_gpio sf32lb52x 52x 0x500a0000 2 44 84 0x40080000 1 3 20
+    qtest_gpio sf32lb56x 56x 0x40080000 3 78 84 0x50080000 2 36 35
+    qtest_gpio sf32lb57x 57x 0x500a0000 2 57 84 "" 0 0 0
+    qtest_gpio sf32lb58x 58x 0x40080000 3 93 84 0x50080000 2 59 35
     ;;
 *)
     echo "unknown series '$SERIES'; choose 52x 56x 57x 58x all" >&2

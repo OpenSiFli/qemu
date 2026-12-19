@@ -314,6 +314,7 @@ extern const unsigned sf32lb52x_num_i2cs;
 /* I2C4's line sits below I2C3's; the numbering is not in base-address order. */
 #define SF32LB52X_IRQ_I2C4          78
 #define SF32LB52X_IRQ_GPIO1         84
+#define SF32LB52X_IRQ_GPIO2         20
 #define SF32LB52X_IRQ_MPI1          85
 #define SF32LB52X_IRQ_MPI2          86
 #define SF32LB52X_IRQ_EZIP          89

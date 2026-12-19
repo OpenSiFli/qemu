@@ -565,21 +565,27 @@ static void sifli_sf32lb56x_init(MachineState *machine)
     }
 
     /*
-     * GPIO1 only, as on 52x. It carries the pins a board's reference firmware
-     * acts on -- panel and touch resets, interrupt lines -- and its interrupt
-     * registers are the plain ones. GPIO2 is a different block in the same
-     * shape and sits in the other window here; leaving it unmodelled is what
-     * it has always been, and reads return zero.
+     * Both GPIO groups: GPIO1 with its three banks (PA00-PA78) carries panel
+     * and touch resets and interrupt lines; GPIO2 with its two (PB00-PB36)
+     * carries board keys. Each has its own NVIC line.
      */
     {
         DeviceState *gpio = qdev_new(TYPE_SIFLI_GPIO);
 
-        qdev_prop_set_uint32(gpio, "num-banks", 2);
+        qdev_prop_set_uint32(gpio, "num-banks", 3);
         object_property_add_child(OBJECT(machine), "gpio1", OBJECT(gpio));
         sysbus_realize_and_unref(SYS_BUS_DEVICE(gpio), &error_fatal);
         sysbus_mmio_map(SYS_BUS_DEVICE(gpio), 0, SF32LB56X_GPIO1_BASE);
         sysbus_connect_irq(SYS_BUS_DEVICE(gpio), 0,
                            qdev_get_gpio_in(armv7m, SF32LB56X_IRQ_GPIO1));
+
+        gpio = qdev_new(TYPE_SIFLI_GPIO);
+        qdev_prop_set_uint32(gpio, "num-banks", 2);
+        object_property_add_child(OBJECT(machine), "gpio2", OBJECT(gpio));
+        sysbus_realize_and_unref(SYS_BUS_DEVICE(gpio), &error_fatal);
+        sysbus_mmio_map(SYS_BUS_DEVICE(gpio), 0, SF32LB56X_GPIO2_BASE);
+        sysbus_connect_irq(SYS_BUS_DEVICE(gpio), 0,
+                           qdev_get_gpio_in(armv7m, SF32LB56X_IRQ_GPIO2));
     }
 
     /*

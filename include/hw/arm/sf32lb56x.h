@@ -385,6 +385,7 @@ extern const unsigned sf32lb56x_num_i2cs;
 /* I2C4's line sits below I2C3's; the numbering is not in address order. */
 #define SF32LB56X_IRQ_I2C4          78
 #define SF32LB56X_IRQ_GPIO1         84
+#define SF32LB56X_IRQ_GPIO2         35
 /* MPI1-3 have no interrupt of their own; they answer on the QSPI lines. */
 #define SF32LB56X_IRQ_MPI1          85
 #define SF32LB56X_IRQ_MPI2          86
