@@ -1587,11 +1587,14 @@ only on 23.10+. The converse always holds: glibc is backward-compatible, so
 newer systems run older artifacts. CI picks `ubuntu-22.04` rather than `-latest`
 precisely so the artifact runs on **more** machines — that is its only reason.
 
-**macOS is arm64 only for now.** `macos-latest` is Apple silicon, and the
-artifact cannot run on Intel Macs (Rosetta only goes one way: an arm64 binary
-cannot run on Intel, while an x86_64 binary can run on Apple silicon). Covering
-Intel needs another x86_64 job, and GitHub currently offers x86_64 only on the
-paid larger runners (`macos-latest-large`).
+**macOS is arm64 only for now.** CI pins `macos-15` rather than `macos-latest`
+to avoid the contended `macos-latest` runner pool (`MACOSX_DEPLOYMENT_TARGET=11.0`
+already keeps the runtime floor fixed, so unlike Linux's `ubuntu-22.04` pin
+this is for runner availability rather than compatibility). `macos-15` is Apple
+silicon, and the artifact cannot run on Intel Macs (Rosetta only goes one way:
+an arm64 binary cannot run on Intel, while an x86_64 binary can run on Apple
+silicon). Covering Intel needs another x86_64 job, and GitHub currently offers
+x86_64 only on the paid larger runners (`macos-latest-large`).
 
 ### 6.2 Why the three platforms package differently
 
@@ -1705,3 +1708,10 @@ belongs on a hosted runner. They are run locally before a release and are what
 the acceptance decision rests on. macOS and Windows run no model test at all —
 their job is to catch platform breakage in the build, and model behaviour does
 not vary by host.
+
+PR runs use `concurrency` to cancel superseded runs when new commits arrive
+(while in-progress `push` runs on `sifli-10.2` are not cancelled, though
+GitHub Actions keeps at most one pending run per group), so repeated PR
+pushes do not stack queued macOS runners. The macOS static-deps cache key
+includes the runner label so changing runner images rebuilds clean archives
+against the new macOS SDK.
